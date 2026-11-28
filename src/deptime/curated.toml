@@ -4256,3 +4256,48 @@ path = "pypdf.generic.AnnotationBuilder"
 target = "pypdf.annotations"
 quote = "The AnnotationBuilder is deprecated. Instead, use the annotation classes in pypdf.annotations."
 url = "https://github.com/py-pdf/pypdf/blob/4.3.1/pypdf/generic/__init__.py#L106-L111"
+
+# streamlit
+# 1.36.0 deprecated the last `experimental_*` caching names; the 2025 and 2026 release notes removed the rest.
+# Each quote below is verbatim from the page its url points to.
+[[hint]]
+package = "streamlit"
+path = "streamlit.experimental_memo"
+target = "streamlit.cache_data"
+quote = "`st.experimental_memo` is deprecated. Please use the new command `st.cache_data` instead"
+url = "https://github.com/streamlit/streamlit/blob/1.36.0/lib/streamlit/runtime/caching/__init__.py#L97-L100"
+
+[[hint]]
+package = "streamlit"
+path = "streamlit.experimental_singleton"
+target = "streamlit.cache_resource"
+quote = "`st.experimental_singleton` is deprecated. Please use the new command `st.cache_resource` instead"
+url = "https://github.com/streamlit/streamlit/blob/1.36.0/lib/streamlit/runtime/caching/__init__.py#L106-L109"
+
+[[hint]]
+package = "streamlit"
+path = "streamlit.experimental_data_editor"
+target = "streamlit.data_editor"
+quote = "When going from ``st.experimental_data_editor`` to ``st.data_editor`` in 1.23.0, the data editor's representation in ``st.session_state`` was changed."
+url = "https://github.com/streamlit/streamlit/blob/1.36.0/lib/streamlit/elements/widgets/data_editor.py#L606-L607"
+
+[[hint]]
+package = "streamlit"
+path = "streamlit.experimental_audio_input"
+target = "streamlit.audio_input"
+quote = "Per the scheduled deprecation, `st.experimental_audio_input` has been removed. Use `st.audio_input` instead."
+url = "https://docs.streamlit.io/develop/quick-reference/release-notes/2025"
+
+[[hint]]
+package = "streamlit"
+path = "streamlit.cache"
+target = "streamlit.cache_data"
+quote = "The long-deprecated `st.cache` command has been removed; use `st.cache_data` or `st.cache_resource` instead"
+url = "https://docs.streamlit.io/develop/quick-reference/release-notes/2026"
+
+[[hint]]
+package = "streamlit"
+path = "streamlit.experimental_user"
+target = "streamlit.user"
+quote = "`st.experimental_user` has been removed. Use `st.user` instead."
+url = "https://docs.streamlit.io/develop/quick-reference/release-notes/2026"

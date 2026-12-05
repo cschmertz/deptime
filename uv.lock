@@ -421,12 +421,12 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "griffe", specifier = ">=2.3,<3" },
-    { name = "httpx", specifier = ">=0.29.0" },
+    { name = "httpx", specifier = ">=0.28" },
     { name = "mcp", specifier = ">=2.3,<3" },
     { name = "packaging", specifier = ">=24" },
     { name = "pydantic", specifier = ">=2.11" },
     { name = "starlette", specifier = ">=1.0" },
-    { name = "uvicorn", specifier = ">=0.55.0" },
+    { name = "uvicorn", specifier = ">=0.35" },
 ]
 
 [package.metadata.requires-dev]

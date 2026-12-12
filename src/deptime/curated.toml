@@ -3178,14 +3178,14 @@ url = "https://docs.langchain.com/oss/python/migrate/langchain-v1.md"
 package = "langgraph"
 path = "langgraph.prebuilt.create_react_agent"
 target = "langchain.agents.create_agent"
-quote = "2. **`create_react_agent` → `create_agent`**: replace all `from langgraph.prebuilt import create_react_agent` with `from langchain.agents import create_agent`."
+quote = "**`create_react_agent` → `create_agent`**: replace all `from langgraph.prebuilt import create_react_agent` with `from langchain.agents import create_agent`."
 url = "https://docs.langchain.com/oss/python/migrate/langgraph-v1.md"
 
 [[hint]]
 package = "langgraph"
 path = "langgraph.graph.MessageGraph"
 target = "langgraph.graph.StateGraph"
-quote = "6. **`MessageGraph`**: replace with `StateGraph` using a `messages` key, or use `create_agent` directly."
+quote = "**`MessageGraph`**: replace with `StateGraph` using a `messages` key, or use `create_agent` directly."
 url = "https://docs.langchain.com/oss/python/migrate/langgraph-v1.md"
 
 [[hint]]
@@ -3227,14 +3227,14 @@ url = "https://github.com/langchain-ai/langgraph/releases/tag/0.6.0"
 package = "langgraph"
 path = "langgraph.graph.StateGraph.__init__(input)"
 target = "input_schema"
-quote = "2. **`input` / `output` renaming** – rename to `input_schema` / `output_schema`."
+quote = "**`input` / `output` renaming** – rename to `input_schema` / `output_schema`."
 url = "https://github.com/langchain-ai/langgraph/releases/tag/0.5.0"
 
 [[hint]]
 package = "langgraph"
 path = "langgraph.graph.StateGraph.__init__(output)"
 target = "output_schema"
-quote = "2. **`input` / `output` renaming** – rename to `input_schema` / `output_schema`."
+quote = "**`input` / `output` renaming** – rename to `input_schema` / `output_schema`."
 url = "https://github.com/langchain-ai/langgraph/releases/tag/0.5.0"
 
 [[hint]]

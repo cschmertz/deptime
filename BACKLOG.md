@@ -112,10 +112,10 @@ In order. The first line of each phase is what it delivers.
   4.0's `get_random_string()`), and one bad call marked the good ones.
 - [x] **DT-CORE-99** (2026-12-21): code that handles both versions doesn't fail the check, and code that catches the
   failure with nothing in its place is told apart, up front, since the update may switch a feature off.
-- [ ] **DT-CORE-100**: in a repository with several pinned projects, an update is checked against its own project's
-  code only · `P1` `M`
-- [ ] **DT-CORE-101**: a pin file DepTime can't read (`Pipfile.lock`, `pdm.lock`, a folder with a non-ASCII name) is
-  named, not passed over as "no covered package's version changed" · `P1` `S`
+- [x] **DT-CORE-100** (2026-12-21): in a repository with several pinned projects, an update is checked against its own
+  project's code only, and the report says what it left out.
+- [x] **DT-CORE-101** (2026-12-21): a changed range or a pin file DepTime can't read is named, not passed over, and more
+  pin files are read (`requirements.in`, a `pyproject.toml` in a folder, a folder with a non-ASCII name).
 - [ ] **DT-CORE-102**: names the index can't see read `unknown`, not `missing`, in every tool: `openai.chat`,
   `instructor.from_anthropic` (DT-DATA-51), `pydantic.JsonValue`, `aiohttp.test_utils` · `P1` `M`
 - [ ] **DT-CORE-103**: the command line refreshes its index as the MCP server does · `P1` `S`

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from deptime.lockfiles import Change, Pins, changes, project_name, read_pins
+from deptime.lockfiles import Change, Pins, changes, elsewhere, project_name, read_pins, unresolved
 
 UV_LOCK = """version = 1
 requires-python = ">=3.11"
@@ -299,3 +299,228 @@ def test_requirements_keeps_first_pin_when_package_is_listed_twice(tmp_path):
     )
     head = read_pins(tmp_path)
     assert changes(base, head) == [Change("numpy", "2.1.0", "2.2.0", "requirements.txt")]
+
+
+# ----------------------------------------------------------------- one project's update in a repository (DT-CORE-100)
+def _elsewhere(
+    files: list[str], base: dict[str, str], head: dict[str, str], tmp_path: Path
+) -> dict[str, str]:
+    """Which of `files` the one change between two sets of pin files isn't checked against, and the file that says so."""
+    _write(tmp_path / "a", base)
+    _write(tmp_path / "b", head)
+    pins = read_pins(tmp_path / "b")
+    (change,) = changes(read_pins(tmp_path / "a"), pins)
+    return elsewhere(change, files, pins)
+
+
+def test_an_update_leaves_out_code_another_file_pins(tmp_path):
+    files = ["a/main.py", "a/pkg/x.py", "b/main.py", "tools/run.py"]
+    old, new = "httpx==0.27.2\n", "httpx==0.28.1\n"
+    got = _elsewhere(
+        files,
+        {"a/requirements.txt": old, "b/requirements/prod.txt": old},
+        {"a/requirements.txt": new, "b/requirements/prod.txt": old},
+        tmp_path,
+    )
+    assert got == {"b/main.py": "b/requirements/prod.txt"}  # nothing pins httpx for tools/, so it is checked
+
+
+def test_the_nearest_pin_decides(tmp_path):
+    files = ["main.py", "svc/main.py", "svc/deep/x.py"]
+    old, new = UV_LOCK, UV_LOCK.replace("0.27.2", "0.28.1")
+    assert _elsewhere(
+        files, {"uv.lock": old, "svc/uv.lock": old}, {"uv.lock": new, "svc/uv.lock": old}, tmp_path / "root"
+    ) == {"svc/main.py": "svc/uv.lock", "svc/deep/x.py": "svc/uv.lock"}
+    assert _elsewhere(
+        files, {"uv.lock": old, "svc/uv.lock": old}, {"uv.lock": old, "svc/uv.lock": new}, tmp_path / "svc"
+    ) == {"main.py": "uv.lock"}
+    # two files of one project: either of them changing is its update
+    dev = {"uv.lock": old, "requirements-dev.txt": "httpx==0.27.2\n"}
+    assert _elsewhere(files, dev, {**dev, "uv.lock": new}, tmp_path / "dev") == {}
+
+
+def test_a_workspace_member_that_names_a_range_follows_the_shared_lockfile(tmp_path):
+    member = '[project]\nname = "b"\ndependencies = ["httpx>=0.27"]\n'
+    base = {"uv.lock": UV_LOCK, "packages/b/pyproject.toml": member}
+    head = {**base, "uv.lock": UV_LOCK.replace("0.27.2", "0.28.1")}
+    assert _elsewhere(["packages/b/b.py", "main.py"], base, head, tmp_path) == {}
+
+
+def test_a_sibling_that_names_a_range_is_its_own_project(tmp_path):
+    member = '[project]\nname = "b"\ndependencies = ["httpx>=0.27"]\n'
+    base = {"a/requirements.txt": "httpx==0.27.2\n", "b/pyproject.toml": member}
+    head = {**base, "a/requirements.txt": "httpx==0.28.1\n"}
+    assert _elsewhere(["a/a.py", "b/b.py"], base, head, tmp_path) == {"b/b.py": "b/pyproject.toml"}
+
+
+def test_a_pin_file_with_no_code_beside_it_speaks_for_the_rest(tmp_path):
+    """`docker/requirements.txt` is what the image installs: the code it runs is elsewhere."""
+    base = {"docker/requirements.txt": "httpx==0.27.2\n", "requirements.txt": "httpx==0.27.2\n"}
+    head = {**base, "docker/requirements.txt": "httpx==0.28.1\n"}
+    assert _elsewhere(["src/app.py", "main.py"], base, head, tmp_path) == {}
+
+
+# -------------------------------------------------------------- what a change says, or that it can't be read (DT-CORE-101)
+def test_a_folder_with_an_accent_is_compared(repo):
+    """`git ls-tree` quotes such a path, and macOS may store the accent apart from its letter, so the file read as added
+    or removed and its update wasn't checked."""
+    for name in ("caf\u00e9", "cre\u0300me", "two words"):
+        _write(repo, {f"{name}/requirements.txt": "openai==1.0.0\n"})
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "accents")
+    for name in ("caf\u00e9", "cre\u0300me", "two words"):
+        _write(repo, {f"{name}/requirements.txt": "openai==1.1.0\n"})
+    (change,) = changes(read_pins(repo, "HEAD"), read_pins(repo))
+    assert (change.package, change.from_version, change.to_version) == ("openai", "1.0.0", "1.1.0")
+    assert len(change.files) == 3
+
+
+def test_more_names_a_requirements_file_goes_by(tmp_path):
+    names = [
+        "requirements.in",
+        "dev-requirements.txt",
+        "test_requirements.txt",
+        "constraints.txt",
+        "requirements/base.in",
+    ]
+    _write(tmp_path, dict.fromkeys([*names, "svc/requirements-dev.in"], "httpx==0.27.2\n"))
+    _write(tmp_path, {"docs/notes.in": "httpx==0.1\n", "requirements.md": "httpx==0.1\n"})
+    assert set(read_pins(tmp_path).by_file) == {*names, "svc/requirements-dev.in"}
+
+
+def test_a_pyproject_in_a_subdirectory_is_read(tmp_path):
+    text = '[project]\nname = "x"\ndependencies = ["httpx==0.27.2", "openai>=1"]\n'
+    _write(tmp_path, {"svc/pyproject.toml": text, ".venv/x/pyproject.toml": text})
+    pins = read_pins(tmp_path)
+    assert pins.by_file == {"svc/pyproject.toml": {"httpx": "0.27.2"}}
+    assert pins.ranges == {"svc/pyproject.toml": {"openai": ">=1"}}
+
+
+def test_a_requirements_file_powershell_wrote_is_read(repo):
+    """`pip freeze > requirements.txt` in Windows PowerShell 5 writes UTF-16."""
+    path = repo / "win" / "requirements.txt"
+    path.parent.mkdir()
+    path.write_bytes("openai==1.0.0\r\n".encode("utf-16"))
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "win")
+    path.write_bytes("openai==1.1.0\r\n".encode("utf-16"))
+    assert changes(read_pins(repo, "HEAD"), read_pins(repo)) == [
+        Change("openai", "1.0.0", "1.1.0", "win/requirements.txt")
+    ]
+
+
+def test_a_lockfile_with_two_versions_of_a_package_shows_either_changing():
+    """uv.lock keeps one per range of Pythons; only the last was read."""
+
+    def pins(*versions: str) -> Pins:
+        return Pins({"uv.lock": {"numpy": versions[-1]}}, {"uv.lock": {"numpy": versions}})
+
+    def got(old: tuple, new: tuple) -> list[tuple]:
+        return [(c.from_version, c.to_version) for c in changes(pins(*old), pins(*new))]
+
+    assert got(("1.26.4", "2.1.0"), ("1.26.4", "2.1.0")) == []
+    assert got(("1.26.3", "2.1.0"), ("1.26.4", "2.1.0")) == [("1.26.3", "1.26.4")]
+    assert got(("1.26.3", "2.0.0"), ("1.26.4", "2.1.0")) == [("1.26.3", "1.26.4"), ("2.0.0", "2.1.0")]
+    assert got(("1.26.4", "2.1.0"), ("2.1.0",)) == [("1.26.4", "2.1.0")]  # that Python moves up too
+    assert got(("1.26.4",), ("1.26.4", "2.1.0")) == [("1.26.4", "2.1.0")]
+
+
+def test_two_versions_are_read_from_a_lockfile(tmp_path):
+    two = UV_LOCK + '\n[[package]]\nname = "httpx"\nversion = "0.28.1"\n'
+    _write(tmp_path, {"uv.lock": two})
+    pins = read_pins(tmp_path)
+    assert pins.by_file["uv.lock"]["httpx"] == "0.28.1"
+    assert pins.several == {"uv.lock": {"httpx": ("0.27.2", "0.28.1")}}
+
+
+def test_a_pin_that_moves_to_another_file_of_the_project_is_one_update():
+    base = Pins(
+        {"requirements.txt": {"httpx": "0.27.2", "openai": "1.0"}, "b/requirements.txt": {"numpy": "1.26"}}
+    )
+    head = Pins({"uv.lock": {"httpx": "0.28.1", "openai": "1.0"}, "c/uv.lock": {"numpy": "2.0"}})
+    assert changes(base, head) == [
+        Change("numpy", "1.26", None, "b/requirements.txt"),  # two projects: no update
+        Change("numpy", None, "2.0", "c/uv.lock"),
+        Change("httpx", "0.27.2", "0.28.1", "uv.lock"),
+    ]
+
+
+def test_a_pin_that_moves_to_a_file_that_named_a_range_is_one_update():
+    base = Pins({"requirements.txt": {"httpx": "0.27.2"}}, ranges={"pyproject.toml": {"httpx": ">=0.27"}})
+    head = Pins({"pyproject.toml": {"httpx": "0.28.1"}})
+    assert changes(base, head) == [Change("httpx", "0.27.2", "0.28.1", "pyproject.toml")]
+
+
+def _unresolved(repo: Path, head: dict[str, str]) -> list[str]:
+    _write(repo, head)
+    return unresolved(read_pins(repo, "HEAD"), read_pins(repo), {"httpx", "pydantic-core", "openai"})
+
+
+PYPROJECT = '[project]\nname = "x"\ndependencies = ["httpx{}", "left-pad>=1"]\n'
+
+
+def test_a_range_that_changes_is_named(tmp_path):
+    _git(tmp_path, "init", "-q")
+    _write(
+        tmp_path,
+        {"pyproject.toml": PYPROJECT.format(">=0.27,<0.28"), "svc/requirements.txt": "openai==1.0\n"},
+    )
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "commit", "-qm", "base")
+    assert _unresolved(tmp_path, {}) == []
+    want = ["pyproject.toml: httpx <0.28,>=0.27 → <0.29,>=0.28"]
+    assert _unresolved(tmp_path, {"pyproject.toml": PYPROJECT.format(">=0.28,<0.29")}) == want
+    # from an exact version to a range: no update that can be checked, and not a package removed
+    assert _unresolved(tmp_path, {"svc/requirements.txt": "openai>=1.1\n"})[1:] == [
+        "svc/requirements.txt: openai ==1.0 → >=1.1"
+    ]
+    names = [c.package for c in changes(read_pins(tmp_path, "HEAD"), read_pins(tmp_path))]
+    assert names == []
+
+
+def test_a_range_beside_a_lockfile_is_read_from_the_lockfile(repo):
+    _write(
+        repo,
+        {
+            "svc/pyproject.toml": PYPROJECT.format(">=0.27"),
+            "svc/m/pyproject.toml": PYPROJECT.format(">=0.27"),
+        },
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "ranges")
+    head = {
+        "svc/pyproject.toml": PYPROJECT.format(">=0.28"),
+        "svc/m/pyproject.toml": PYPROJECT.format(">=0.28"),
+    }
+    assert _unresolved(repo, head) == []
+
+
+def test_a_changed_file_deptime_doesnt_read_is_named(repo):
+    lock = '{{"default": {{"openai": {{"version": "=={}"}}, "left-pad": {{}}}}}}'
+    setup = "from setuptools import setup\nsetup(install_requires=['openai>={}'])\nX = {}\n"
+    _write(
+        repo,
+        {
+            "Pipfile.lock": lock.format("1.0"),
+            "a/pdm.lock": 'name = "openai"\nversion = "1.0"\n',
+            "a/setup.py": setup.format(1, 1),
+            "b/setup.py": setup.format(1, 1),
+            "svc/pylock.toml": 'name = "httpx"\nversion = "0.27.2"\n',
+            "c/pdm.lock": 'name = "left-pad"\nversion = "1.0"\n',
+        },
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "locks")
+    assert _unresolved(repo, {}) == []
+    got = _unresolved(
+        repo,
+        {
+            "Pipfile.lock": lock.format("1.1"),
+            "a/pdm.lock": 'name = "openai"\nversion = "1.1"\n',
+            "a/setup.py": setup.format(2, 1),
+            "b/setup.py": setup.format(1, 2),  # another line changed
+            "svc/pylock.toml": 'name = "httpx"\nversion = "0.28.1"\n',  # uv.lock beside it says the version
+            "c/pdm.lock": 'name = "left-pad"\nversion = "1.1"\n',  # nothing DepTime covers
+        },
+    )
+    assert got == ["Pipfile.lock: openai", "a/pdm.lock: openai", "a/setup.py: openai"]

@@ -18,13 +18,15 @@ import argparse
 import json
 import os
 import sys
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from packaging.utils import canonicalize_name
 
-from deptime.config import Settings, load_coverage
+from deptime.config import Coverage, Settings, load_coverage
 from deptime.index.store import IndexStore
-from deptime.models import SymbolQuery
+from deptime.models import DependencyChange, SymbolQuery
 from deptime.query import DepTime
 
 
@@ -159,13 +161,21 @@ def cmd_diff(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
-def _upgrade_changes(args: argparse.Namespace, root: Path):
-    """The dependency changes to check, the base revision they were read against (DT-CORE-66), and the pin files
-    that couldn't be read, with the reason (DT-CORE-80)."""
+@dataclass
+class _Updates:
+    """What `check-upgrade` is asked to check."""
+
+    changes: list[DependencyChange]
+    base: str | None = None  # the git revision the changes were read against (DT-CORE-66)
+    pins_unread: list[str] = field(default_factory=list)  # with the reason (DT-CORE-80)
+    unresolved: list[str] = field(default_factory=list)  # changes that name no version (DT-CORE-101)
+    elsewhere: Callable[[DependencyChange, list[str]], dict[str, str]] | None = None  # DT-CORE-100
+
+
+def _upgrade_changes(args: argparse.Namespace, root: Path, coverage: Coverage) -> _Updates:
     from packaging.version import InvalidVersion, Version
 
     from deptime import lockfiles
-    from deptime.models import DependencyChange
 
     if args.package:
         if not args.to:
@@ -187,7 +197,7 @@ def _upgrade_changes(args: argparse.Namespace, root: Path):
                     f"no pinned version of {name} found in the project's files; pass --from VERSION"
                 )
         change = DependencyChange(package=name, from_version=before, to_version=args.to, source=source)
-        return [change], None, []
+        return _Updates([change])
     base_rev = args.base or "HEAD"
     base = lockfiles.read_pins(root, base_rev)
     head = lockfiles.read_pins(root)
@@ -195,16 +205,25 @@ def _upgrade_changes(args: argparse.Namespace, root: Path):
     for problem in unread:
         _err(f"deptime: not read: {problem}")
     own = lockfiles.project_name(root)
-    return (
+    found = {
+        (c.package, c.from_version, c.to_version): c
+        for c in lockfiles.changes(base, head)
+        if c.package != own
+    }
+    known = {
+        canonicalize_name(name)
+        for spec in coverage.packages
+        for name in (spec.name, *(r.name for r in spec.installed_as))
+    }
+    return _Updates(
         [
-            DependencyChange(
-                package=c.package, from_version=c.from_version, to_version=c.to_version, source=c.source
-            )
-            for c in lockfiles.changes(base, head)
-            if c.package != own
+            DependencyChange(package=name, from_version=a, to_version=b, source=c.source)
+            for (name, a, b), c in found.items()
         ],
         base_rev,
         unread,
+        lockfiles.unresolved(base, head, known),
+        lambda c, files: lockfiles.elsewhere(found[c.package, c.from_version, c.to_version], files, head),
     )
 
 
@@ -226,12 +245,14 @@ def _check_upgrade(args: argparse.Namespace, settings: Settings) -> int:
         _err(f"deptime: {args.path} is not a directory")
         return 2
     try:
-        changes, base, pins_unread = _upgrade_changes(args, root)
+        updates = _upgrade_changes(args, root, load_coverage(settings.coverage_file))
     except (ValueError, OSError) as exc:
         _err(f"deptime: {exc}")
         return 2
     dt = _dt(settings)
-    covered = [c for c in changes if dt.coverage.get(c.package) or dt.coverage.installed_under(c.package)]
+    covered = [
+        c for c in updates.changes if dt.coverage.get(c.package) or dt.coverage.installed_under(c.package)
+    ]
     if dt.store is None and covered:
         _err(
             f"deptime: no index at {settings.index_path}, so {covered[0].package}'s update couldn't be checked;"
@@ -241,7 +262,17 @@ def _check_upgrade(args: argparse.Namespace, settings: Settings) -> int:
     dt.suppressions = suppressions.load(root)
     files = upgrade.project_files(root)
     code = upgrade.read_code(root, files)
-    result = upgrade.check_upgrade(dt, args.path, code, changes, base, unread=files, pins_unread=pins_unread)
+    result = upgrade.check_upgrade(
+        dt,
+        args.path,
+        code,
+        updates.changes,
+        updates.base,
+        unread=files,
+        pins_unread=updates.pins_unread,
+        unresolved=updates.unresolved,
+        elsewhere=updates.elsewhere,
+    )
     text = (
         result.model_dump_json(indent=2, exclude_none=True) + "\n"
         if args.format == "json"

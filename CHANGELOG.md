@@ -63,6 +63,13 @@ are data: they can grow in any release.)
 
 ### Added
 - Two values of a `check_upgrade` notice's `status`: `caught` and `guarded` (below, DT-CORE-99).
+- `check-upgrade` names the changes it can't check: a range that moved (`httpx >=0.27` to `>=0.28`), or a covered
+  package in a file it doesn't read (`Pipfile.lock`, `pdm.lock`, `pylock.toml`, `setup.py`, conda and pixi files). They
+  are in the report's first lines, in a GitHub warning and in the result's new field `unresolved`. It used to say that no
+  covered package's version changed (DT-CORE-101).
+- `check-upgrade` reads pins from more files: `requirements*.in`, `dev-requirements.txt` and the like,
+  `constraints*.txt`, a `pyproject.toml` in a subdirectory, and a requirements file saved as UTF-16 (Windows PowerShell's
+  `pip freeze >`) (DT-CORE-101).
 
 ### Changed
 - `check-upgrade` no longer fails on code that handles both versions: a fallback import after `except ImportError`, a
@@ -70,6 +77,9 @@ are data: they can grow in any release.)
   notice. Code that catches the failure and goes on without the feature is a `caught` notice: it doesn't fail the
   check either, but the report's first lines count them, GitHub shows a warning on each, and the block for coding
   agents lists them (DT-CORE-99).
+- In a repository with several pinned projects, `check-upgrade` checks an update only against its own project's code. One
+  project's update used to fail on another's code, which still installs the old version. The report says how many files
+  were left out and which pin file they follow (DT-CORE-100).
 - `check-upgrade` judges each call by itself. Calls to one function used to be merged, so one correct call hid a broken
   one and the check passed (django 4.0's `get_random_string()` beside `get_random_string(50)`), and one broken call
   marked the correct ones as errors (pandas 2.0's `concat(x, 1)`). Calls that fail in different ways are now separate
@@ -79,6 +89,9 @@ are data: they can grow in any release.)
 ### Fixed
 - `check-upgrade` and `check_symbols` with `code` read a file to its end when it imports a package with a fallback:
   after `except ImportError: httpx = None`, every use of `httpx` in the file was skipped (DT-CORE-99).
+- `check-upgrade` compares pin files in a folder with an accent or any other non-ASCII letter in its name, sees either of
+  the two versions a `uv.lock` can hold of one package, and reads a pin that moves from one file of a project to another
+  as an update (DT-CORE-101).
 
 ## [1.3.2] - 2026-12-21
 

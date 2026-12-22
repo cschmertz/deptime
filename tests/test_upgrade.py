@@ -532,6 +532,66 @@ def test_cli_reads_the_change_from_git(tmp_path, settings, monkeypatch, capsys):
     assert "httpx 0.27.2 → 0.28.1" in capsys.readouterr().out
 
 
+def _repo(root, files: dict[str, str]) -> None:
+    """A git repository with `files` committed."""
+    git = ["git", "-C", str(root), "-c", "user.email=t@example.invalid", "-c", "user.name=t"]
+    _put(root, files)
+    for args in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "base"]):
+        subprocess.run([*git, *args], check=True, capture_output=True)
+
+
+def _put(root, files: dict[str, str]) -> None:
+    for rel, text in files.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+
+def test_one_projects_update_doesnt_fail_another(tmp_path, settings, monkeypatch, capsys):
+    """DT-CORE-100: `a/` updates httpx, `b/` still installs the old one, and the check failed on b's code."""
+    old, new = "httpx==0.27.2\n", "httpx==0.28.1\n"
+    _repo(
+        tmp_path,
+        {
+            "a/requirements.txt": old,
+            "b/requirements.txt": old,
+            "a/ok.py": "import httpx\n",
+            "b/main.py": CODE,
+        },
+    )
+    _put(tmp_path, {"a/requirements.txt": new})
+    assert _cli(monkeypatch, settings, str(tmp_path)) == 0
+    out = capsys.readouterr().out
+    assert "**No breaks found**" in out
+    assert "1 Python file wasn't checked against this update: `b/requirements.txt`" in out.replace("\\", "")
+    assert _cli(monkeypatch, settings, str(tmp_path / "a")) == 0
+    _put(tmp_path, {"b/requirements.txt": new})
+    assert _cli(monkeypatch, settings, str(tmp_path)) == 1
+    out = capsys.readouterr().out
+    assert "`b/main.py:3`" in out and "wasn't checked against" not in out
+
+
+def test_a_change_with_no_version_to_read_is_named(tmp_path, settings, monkeypatch, capsys):
+    """DT-CORE-101: "No covered package's version changed" was printed when one did."""
+    _repo(
+        tmp_path,
+        {"pyproject.toml": '[project]\nname = "x"\ndependencies = ["httpx>=0.27,<0.28"]\n', "a.py": CODE},
+    )
+    assert _cli(monkeypatch, settings, str(tmp_path)) == 0
+    out = capsys.readouterr().out
+    assert "No pinned version of a package DepTime covers changed" in out and "Not checked" not in out
+    _put(tmp_path, {"pyproject.toml": '[project]\nname = "x"\ndependencies = ["httpx>=0.28,<0.29"]\n'})
+    assert _cli(monkeypatch, settings, str(tmp_path), "--annotations") == 0
+    out = capsys.readouterr().out
+    assert "**Not checked:** DepTime reads no version from" in out and "`pyproject.toml`" in out
+    assert "--package" in out and "No pinned version" not in out
+    assert "::warning title=DepTime%3A pyproject.toml changed and wasn't checked" in out
+    assert _cli(monkeypatch, settings, str(tmp_path), "--format", "json") == 0
+    assert json.loads(capsys.readouterr().out)["unresolved"] == [
+        "pyproject.toml: httpx <0.28,>=0.27 → <0.29,>=0.28"
+    ]
+
+
 def test_cli_usage_errors(tmp_path, settings, monkeypatch, capsys):
     assert _cli(monkeypatch, settings, str(tmp_path / "missing")) == 2
     assert _cli(monkeypatch, settings, str(tmp_path), "--package", "httpx") == 2

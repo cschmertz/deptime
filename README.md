@@ -65,7 +65,7 @@ It compares your pinned versions with the last commit and exits with 1 when the 
 # .github/workflows/upgrade-check.yml
 on:
   pull_request:
-    paths: ["**/uv.lock", "**/poetry.lock", "pyproject.toml", "**/requirements*.txt", "**/requirements/**"]
+    paths: ["**/uv.lock", "**/poetry.lock", "**/pyproject.toml", "**/*requirements*", "**/requirements/**"]
 permissions:
   contents: read
 jobs:

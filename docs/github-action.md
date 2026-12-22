@@ -14,7 +14,7 @@ A small demo project shows it on a real pull request, with the report posted as 
 name: upgrade-check
 on:
   pull_request:
-    paths: ["**/uv.lock", "**/poetry.lock", "pyproject.toml", "**/requirements*.txt", "**/requirements/**"]
+    paths: ["**/uv.lock", "**/poetry.lock", "**/pyproject.toml", "**/*requirements*", "**/requirements/**"]
 permissions:
   contents: read
 jobs:
@@ -30,8 +30,8 @@ jobs:
 1. Installs DepTime with `uvx`, pinned to the release the action ships with.
 2. Downloads DepTime's index (about 55 MB) from this repository's GitHub releases, and checks its checksum.
 3. Reads the version changes between the pull request's base commit and its head, from `uv.lock`, `poetry.lock`,
-   `pyproject.toml` or `requirements*.txt` pins (lockfiles and requirements files in any directory,
-   `requirements/*.txt` too). It fetches the base commit if the checkout doesn't have it.
+   `pyproject.toml` or requirements files (`requirements*.txt`, `requirements*.in`, `requirements/*.txt`,
+   `constraints*.txt`), in any directory. It fetches the base commit if the checkout doesn't have it.
 4. For each changed package that DepTime covers, it reads every use of that package in the project's Python files and
    checks each one against the index at the new version. A use fails the check when the index shows it failing at the
    new version and not at the old one: a removed name, a keyword that's no longer accepted, an argument that's now
@@ -40,7 +40,10 @@ jobs:
      (`hasattr`), or an import for type checkers only;
    - **code that catches the failure and goes on without it** (`except ImportError: pass`). It still runs, but the
      update may switch a feature off, so the report's first lines say how many there are and each one gets a warning.
-5. An update to a release the index doesn't have yet (it is rebuilt twice a day) isn't checked: the summary says
+5. In a repository of several projects, it checks an update against its own project's code: a Python file follows the
+   nearest directory above it that pins the package. The report says how many files it left out, and which pin file
+   they follow.
+6. An update to a release the index doesn't have yet (it is rebuilt twice a day) isn't checked: the summary says
    "Not checked" and a warning marks it, and the step passes. Re-run the job later to check it. When the check can't
    run at all (no index, a lockfile it can't read), the step fails, whatever `fail-on-break` says.
 
@@ -129,5 +132,8 @@ comment land somewhere else.
 
 - DepTime covers a fixed list of fast-moving Python packages (`deptime coverage` lists them). An update to any other
   package is listed as not checked.
+- It needs two exact versions to compare. A range that changes (`>=0.27` to `>=0.28`), or a change in a file it doesn't
+  read (`Pipfile.lock`, `pdm.lock`, `pylock.toml`, `setup.py`, conda and pixi files), isn't checked: the report and a
+  warning name the file, and the step passes. Add the file to the workflow's `paths` to hear about it.
 - A break that only shows at run time (a changed return value, different behaviour) isn't in a static index.
 - How well it works, measured on 1,129 updates of real projects: `bench/upgrade-check/`.

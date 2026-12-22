@@ -573,6 +573,12 @@ class UpgradeCheckResult(BaseModel):
         description="Pin files that couldn't be read, each with the reason: the updates in them weren't checked, and"
         " `deptime check-upgrade` exits 2 when one is and no break was found.",
     )
+    unresolved: list[str] = Field(
+        default_factory=list,
+        description="Changes to covered packages that name no two versions to compare, so nothing was checked for them,"
+        " each as `file: what changed`: a range (`pyproject.toml: httpx <0.28 → <0.29`), or the packages in a file"
+        " DepTime doesn't read (`Pipfile.lock: httpx`).",
+    )
     breaks: int = Field(
         default=0, description="Confirmed breaks across `checked`; `deptime check-upgrade` exits 1 when > 0."
     )

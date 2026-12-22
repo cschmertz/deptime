@@ -15,7 +15,7 @@ import os
 import re
 import subprocess
 import warnings
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -254,11 +254,17 @@ def check_upgrade(
     base: str | None = None,
     unread: Iterable[str] = (),
     pins_unread: Iterable[str] = (),
+    unresolved: Iterable[str] = (),
+    elsewhere: Callable[[DependencyChange, list[str]], dict[str, str]] | None = None,
 ) -> UpgradeCheckResult:
     """Check each change against the project's code (`code`: relative path -> source). `unread`: the project's Python
     files `read_code` left out (too large, or not opened), counted in `files_unreadable` (DT-CORE-81). `pins_unread`:
-    the pin files that couldn't be read, with the reason (DT-CORE-80)."""
-    result = UpgradeCheckResult(project=project, base=base, pins_unread=list(pins_unread))
+    the pin files that couldn't be read, with the reason (DT-CORE-80). `unresolved`: the changes that name no version
+    (DT-CORE-101). `elsewhere`: the files of `code` that belong to another project than a change does, each with the
+    pin file that says so (DT-CORE-100)."""
+    result = UpgradeCheckResult(
+        project=project, base=base, pins_unread=list(pins_unread), unresolved=list(unresolved)
+    )
     unread = set(unread) - set(code)
     own = own_modules([*code, *unread])
     unreadable: set[str] = set()
@@ -300,13 +306,19 @@ def check_upgrade(
             )
             continue
         read = _Read()
+        others = elsewhere(change, list(code)) if elsewhere is not None else {}
+        left: dict[str, int] = {}
         for rel, text in code.items():
             found = uses_in(text, roots, spec.name)
             if found is None:
                 unreadable.add(rel)
-                continue
-            read.merge(rel, found)
+            elif rel not in others:
+                read.merge(rel, found)
+            elif found.sites:
+                left[others[rel]] = left.get(others[rel], 0) + 1
         upgrade, hidden = _check_package(dt, spec, change, read, alias)
+        if left:
+            upgrade.note = " ".join(x for x in (upgrade.note, _elsewhere(change.package, left)) if x)
         suppressed += hidden
         result.checked.append(upgrade)
     result.breaks = sum(len(p.breaks) for p in result.checked)
@@ -332,6 +344,19 @@ def check_upgrade(
         )
     result.note = " ".join(notes) or None
     return result
+
+
+def _elsewhere(package: str, left: dict[str, int]) -> str:
+    """The files that use `package` and weren't checked, by the pin file they follow."""
+    n = sum(left.values())
+    names = sorted(left)
+    more = f" and {len(names) - MAX_LOCATIONS_SHOWN} more" if len(names) > MAX_LOCATIONS_SHOWN else ""
+    return (
+        f"{n} Python file{' was' if n == 1 else 's were'}n't checked against this update:"
+        f" {', '.join(_code(f) for f in names[:MAX_LOCATIONS_SHOWN])}{more}"
+        f" say{'s' if len(names) == 1 else ''} which {package} {'it uses' if n == 1 else 'they use'}, and"
+        f" {'that' if len(names) == 1 else 'those'} didn't change with it."
+    )
 
 
 @dataclass
@@ -896,10 +921,21 @@ def _headline(result: UpgradeCheckResult) -> list[str]:
             " weren't checked.",
             "",
         ]
+    if result.unresolved:
+        found = "; ".join(
+            f"{_code(where)} ({_code(what)})"
+            for where, _, what in (x.partition(": ") for x in result.unresolved[:MAX_UNREADABLE_LISTED])
+        )
+        more = len(result.unresolved) - MAX_UNREADABLE_LISTED
+        lines += [
+            f"**Not checked:** DepTime reads no version from {found}{f' and {more} more' if more > 0 else ''}. To check"
+            " one, pass its versions: `deptime check-upgrade --package NAME --from OLD --to NEW`.",
+            "",
+        ]
     if not lines and any(c.note for c in result.skipped):
         lines += ["**Nothing was checked.**", ""]  # a version that isn't one: the line below says which
     elif not lines:
-        lines += ["No covered package's version changed, so nothing was checked.", ""]
+        lines += ["No pinned version of a package DepTime covers changed, so nothing was checked.", ""]
     return lines
 
 
@@ -1031,6 +1067,16 @@ def to_annotations(result: UpgradeCheckResult, prefix: str = "") -> str:
             c.note or "",
         )
         for c in result.not_indexed
+    ]
+    lines += [
+        _annotation(
+            "warning",
+            None,
+            prefix,
+            f"DepTime: {where} changed and wasn't checked",
+            f"DepTime reads no version from it ({what}).",
+        )
+        for where, _, what in (x.partition(": ") for x in result.unresolved[:MAX_UNREADABLE_LISTED])
     ]
     for p in result.checked:
         c = p.change

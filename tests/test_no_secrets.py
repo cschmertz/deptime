@@ -57,6 +57,22 @@ def test_no_committed_diff_holds_an_address():
     assert not found, "redact these: " + ", ".join(found)
 
 
+# What a saved session or a pasted traceback calls the account it ran under.
+PLACEHOLDERS = {"user", "xx", "xxx", "dev", "runner"}
+
+
+def test_no_saved_session_names_who_ran_it():
+    """A session of `claude -p` holds the paths of the machine it ran on (DT-QA-32)."""
+    home = re.compile(r"(?:/(?:Users|home)/|[A-Z]:\\\\+Users\\\\+)([\w.-]+)")
+    found = [
+        str(path.relative_to(ROOT))
+        for path in tracked()
+        if "sessions" in path.parts
+        if {m.group(1) for m in home.finditer(_text(path))} - PLACEHOLDERS
+    ]
+    assert not found, "replace the account's name with `user`: " + ", ".join(found)
+
+
 @pytest.mark.parametrize(
     ("text", "is_key"),
     [

@@ -65,7 +65,8 @@ The default home is `$XDG_CACHE_HOME/deptime`, else `~/.cache/deptime` (override
 ## Where things go
 
 - Parser shapes: `tracebacks.py` (+ a failing case in `tests/test_tracebacks.py` first)
-- Diff, deprecations, replacements: `ingest/diff.py`, `ingest/snapshot.py`, `ingest/replacements.py`
+- Diff, deprecations, replacements: `ingest/diff.py`, `ingest/snapshot.py`, `ingest/replacements.py`; names a library binds as it runs (answered "can't tell"): `ingest/runtime_names.py`
+- Checks on a finished index build: `tools/shrink_guard.py` (a package that lost names or releases stops the publish) and `.github/workflows/quotes.yml` (a curated quote that left its page)
 - Tool behaviour: `query.py`. Tests use the synthetic 3-release httpx index in `tests/conftest.py`.
 - Download, refresh, packing: `index/distribution.py` (`tests/test_distribution.py`, all via `httpx.MockTransport`)
 - Covered packages: `src/deptime/coverage.toml` (ships in the wheel; set correct `import_names`)

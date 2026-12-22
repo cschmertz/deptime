@@ -218,3 +218,15 @@ def test_pack_is_reproducible(tmp_path: Path) -> None:
         tar = build.pack(out)
         digests.append(hashlib.sha256(tar.read_bytes()).hexdigest())
     assert digests[0] == digests[1]
+
+
+def test_every_known_wrong_label_is_in_the_errata(tmp_path: Path) -> None:
+    """v1 stays as published; its README lists the labels found wrong since, and `errata.jsonl` has them for a program."""
+    errata = [
+        json.loads(line) for line in (DATASET / "errata.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    labels = {r["id"]: r["label"] for r in build.uses()}
+    assert {e["id"]: e["label"] for e in errata} == {e["id"]: labels[e["id"]] for e in errata}
+    assert all({e["label"], e["should_be"]} == {"works", "breaks"} and e["evidence"] for e in errata)
+    readme = (DATASET / "README.md").read_text(encoding="utf-8")
+    assert [e["id"] for e in errata if e["id"].split("/")[1] not in readme] == []

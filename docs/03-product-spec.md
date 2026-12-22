@@ -82,7 +82,7 @@ All tools are read-only and idempotent, and return structured output (pydantic m
   - `confidence`
   - `explanation`
   - `internal`: true when the name isn't public API but a module binds it: a private name such as pymongo 4.8's `pymongo.cursor._QUERY_OPTIONS`, a name a module imports for its own use such as instructor's `core.patch.handle_response_model`, a name in a private module, or a class's private member or a private class's member, such as weaviate's `_Collections._get_all` (DT-DATA-46). Their history is indexed too (DT-DATA-22), so a removed one is `symbol_removed` with its versions, not `never_existed`. A removed import points to what it imported: at 0.75 when that is in the package and still there, at 0.6 when it is another distribution's (sqlmodel's `AsyncConnection` is sqlalchemy's). Otherwise, when exactly one other module defines the same name in the release that drops it, that path at 0.6 (pymongo 4.9's `pymongo.cursor_shared._QUERY_OPTIONS`). Private members of classes and the members of private classes aren't indexed, so a missing one is `never_existed` at `low` confidence, and the explanation says DepTime can't tell.
-- Real output, from the actual httpx 0.27.2/0.28.1 wheels:
+- Real output for `httpx.Client(proxies=...)` at httpx 0.28.1, shortened (no signatures, links or explanation):
 
 ```json
 {
@@ -91,8 +91,8 @@ All tools are read-only and idempotent, and return structured output (pydantic m
   "issue": "param_removed",
   "installed_version": "0.28.1",
   "last_version_with": "0.27.2",
-  "first_version_without": "0.28.1",
-  "deprecated_in": "<=0.27.2",
+  "first_version_without": "0.28.0",
+  "deprecated_in": "0.26.0",
   "deprecation_message": "The 'proxies' argument is now deprecated. Use 'proxy' or 'mounts' instead.",
   "replacements": [{"target": "proxy", "confidence": 0.8, "source": "deprecation_message"}, {"target": "mounts", "confidence": 0.79, "source": "deprecation_message"}],
   "pin_to_restore": "httpx<=0.27.2",
@@ -144,14 +144,14 @@ All tools are read-only and idempotent, and return structured output (pydantic m
    - `low`: no installed version was given.
    - Each finding lists the facts behind it in `confidence_factors` (DT-CORE-30): `installed_version_indexed`, `_between_releases`, `_after_newest`, `_before_first` or `_unknown` (for the standard library, `python_version_given`, `_from_traceback` or `_unknown`); `module_static`, `module_has_getattr` (the name's module defines a `__getattr__` that can create names at runtime) or `served_by_getattr` (the name is one it serves); `public_name` or `internal_name`; and for the first replacement, `replacement_from_library`, `replacement_inferred`, `replacement_curated` or `replacement_from_error`.
    - `explain_error(min_confidence=...)` leaves out findings below that level and counts them in `below_min_confidence`.
-7. **Suppressions are the project's, and counted.** A project lists changes that don't matter to it in `deptime.toml` (`[[suppress]]`), or `[[tool.deptime.suppress]]` in `pyproject.toml`, each with a `package` and optionally a `path` (it and everything under it), a `kind` (a finding's `issue` or an event's `kind`) and a `reason`. The local server reads them from the directory it runs in (or `DEPTIME_PROJECT_DIR`); hosted mode never does. `explain_error`, `diff_versions` and `symbol_history` leave matching findings and events out, count them in `suppressed`, and say so in `note`; `check_symbols` isn't affected.
-4. **Honest boundaries.**
+4. **Suppressions are the project's, and counted.** A project lists changes that don't matter to it in `deptime.toml` (`[[suppress]]`), or `[[tool.deptime.suppress]]` in `pyproject.toml`, each with a `package` and optionally a `path` (it and everything under it), a `kind` (a finding's `issue` or an event's `kind`) and a `reason`. The local server reads them from the directory it runs in (or `DEPTIME_PROJECT_DIR`); hosted mode never does. `explain_error`, `diff_versions` and `symbol_history` leave matching findings and events out, count them in `suppressed`, and say so in `note`; `check_symbols` isn't affected.
+5. **Honest boundaries.**
    - `first_version_without` is the *first indexed* release without the symbol; unindexed releases may sit in between.
    - `pin_to_restore` therefore uses `<=last_version_with`, which is always correct, rather than `<first_version_without`.
    - Likewise `first_version_with` is the *first indexed* release with the symbol or parameter, and `last_version_without` the last indexed one shown without it, so an addition reads "appears between X and Y", never "added in Y". A `*_not_yet_added` finding pins `>=first_version_with`.
    - `deprecated_in = "<=X"` when the deprecation already existed in the earliest indexed release X.
-5. **Say "don't know" instead of guessing.** A package outside coverage goes into `not_covered`. Unsupported error shapes return a `note`, not a guess.
-6. **Mined text is untrusted data.** Deprecation messages come from third-party source code: they're length-capped and must be quoted, never followed ([08-privacy-and-security.md](08-privacy-and-security.md)). The traceback passed to `explain_error` is untrusted too: a replacement it names counts only once the index confirms it.
+6. **Say "don't know" instead of guessing.** A package outside coverage goes into `not_covered`. Unsupported error shapes return a `note`, not a guess.
+7. **Mined text is untrusted data.** Deprecation messages come from third-party source code: they're length-capped and must be quoted, never followed ([08-privacy-and-security.md](08-privacy-and-security.md)). The traceback passed to `explain_error` is untrusted too: a replacement it names counts only once the index confirms it.
 
 ## Coverage v1
 

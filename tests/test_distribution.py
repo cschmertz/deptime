@@ -1089,3 +1089,31 @@ def test_a_command_never_refreshes_a_locally_built_index(settings, monkeypatch, 
     )
     _command(monkeypatch, replace(settings, offline=False), client)
     assert calls == [] and capsys.readouterr().err == ""
+
+
+# ------------------------------------------------- code a changed line could break unnoticed (DT-QA-32)
+def test_a_download_larger_than_the_manifest_says_stops_at_the_cap(tmp_path, settings, monkeypatch):
+    """The manifest's size is only a claim: the bytes that arrive are counted too, before anything is hashed or kept."""
+    out, manifest = _published(tmp_path)
+    monkeypatch.setattr(dist, "MAX_DOWNLOAD_BYTES", 1000)
+    small = replace(manifest, size=10, xz_size=10)
+    (out / "manifest.json").write_text(
+        json.dumps({**json.loads((out / "manifest.json").read_text()), "size": 10, "xz_size": 10})
+    )
+    cfg = _local(settings, tmp_path)
+    with _client(out) as client, pytest.raises(ValueError, match="exceeded the size cap"):
+        dist.download(cfg.index_url, cfg.index_path, client, manifest=small)
+    assert not list(cfg.index_path.parent.glob("index*"))
+
+
+def test_an_index_found_current_isnt_asked_about_again_that_day(tmp_path, settings):
+    out, _ = _published(tmp_path)
+    cfg = _local(settings, tmp_path)
+    with _client(out) as client:
+        dist.ensure_index(cfg, client=client)
+    _aged(cfg)
+    calls: list[str] = []
+    with _client(out, calls=calls) as client:
+        for _ in range(3):
+            dist.ensure_index(cfg, client=client)
+    assert calls == ["https://idx.test/manifest.json"]

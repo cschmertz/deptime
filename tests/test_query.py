@@ -1,3 +1,4 @@
+import json
 import shutil
 from datetime import date
 
@@ -11,7 +12,7 @@ from deptime.ingest.curated import CuratedHint
 from deptime.ingest.replacements import inverts
 from deptime.ingest.snapshot import ApiSnapshot, ClassRecord, SymbolRecord
 from deptime.models import SymbolCheck, SymbolQuery
-from deptime.query import DepTime, _stdlib_member, parse_installed
+from deptime.query import DepTime, _accepts_kwarg, _missing_args, _stdlib_member, parse_installed
 from tests.conftest import HTTPX, RELEASED_AT, SNAPSHOTS
 from tests.test_tracebacks import HTTPX_TB
 
@@ -3990,3 +3991,24 @@ def test_an_events_alternatives_say_which_ones_mean_the_opposite():
             "retry": [{"target": "no_retry", **opposite}],
             "size": [{"target": "width", "confidence": 0.8}],
         }
+
+
+# ------------------------------------------------- code a changed line could break unnoticed (DT-QA-32)
+def test_versions_given_by_name_win_over_the_freeze():
+    assert parse_installed({"HTTPX": "0.28.1"}, "httpx==0.27.2\nanyio==4.0\n") == {
+        "httpx": "0.28.1",
+        "anyio": "4.0",
+    }
+
+
+def test_a_positional_only_parameter_takes_no_keyword():
+    """PEP 570: `def f(a, /, b)` refuses `f(a=1)`, and still needs `a` when only a keyword of that name is passed."""
+    raw = json.dumps(
+        [
+            {"name": "a", "kind": "positional-only", "default": None},
+            {"name": "b", "kind": "positional or keyword", "default": None},
+        ]
+    )
+    assert [_accepts_kwarg(raw, name) for name in ("a", "b", "c")] == [False, True, False]
+    assert _missing_args(raw, SymbolQuery(path="p.f", kwargs=["a", "b"], positional=0)) == ["a"]
+    assert _missing_args(raw, SymbolQuery(path="p.f", kwargs=["b"], positional=1)) == []

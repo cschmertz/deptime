@@ -524,3 +524,26 @@ def test_a_changed_file_deptime_doesnt_read_is_named(repo):
         },
     )
     assert got == ["Pipfile.lock: openai", "a/pdm.lock: openai", "a/setup.py: openai"]
+
+
+# ------------------------------------------------- code a changed line could break unnoticed (DT-QA-32)
+@pytest.mark.parametrize("encoding", ["utf-8-sig", "utf-16"])
+def test_a_byte_order_mark_is_no_part_of_a_file_at_a_revision(repo, encoding):
+    """git gives the file's raw bytes: with the mark kept, the first line of requirements.txt is no requirement."""
+    for path in (repo / "svc" / "requirements.txt", repo / "svc" / "uv.lock"):
+        path.write_text(path.read_text(), encoding=encoding)
+    _git(repo, "commit", "-qam", "saved by a Windows editor")
+    pins = read_pins(repo, "HEAD")
+    assert not pins.problems
+    assert pins.by_file["svc/requirements.txt"] == {"httpx": "0.27.2"}
+    assert pins.by_file["svc/uv.lock"]["httpx"] == "0.27.2"
+
+
+def test_poetrys_dev_dependencies_are_pins(tmp_path):
+    _write(
+        tmp_path,
+        {
+            "pyproject.toml": '[tool.poetry.dependencies]\na = "1.0"\n\n[tool.poetry.dev-dependencies]\nb = "2.0"\n'
+        },
+    )
+    assert read_pins(tmp_path).by_file["pyproject.toml"] == {"a": "1.0", "b": "2.0"}

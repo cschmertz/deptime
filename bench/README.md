@@ -72,6 +72,10 @@ Across all 393 real tracebacks in the benchmark, including the ones fixes were d
 - **Diversity.** At most 2 reported cases per distinct break. A break is one change in the library, usually one changelog entry: `Client` and `AsyncClient` losing `app=` is one break. At least 3 cases per Tier A package where real reports allow it, and at most half of each tier's cases are `*_not_yet_added` (a package whose only breaks are additions may have only those).
 - **No temporary removals.** Skip a break that a later release reverted (a name missing from one patch release only). It's a release bug, not an API change.
 - **Privacy** (docs/08). Replace usernames and project names in paths (`/home/user/...`, `/app/...`, `/venv/lib/python3.X/site-packages/...`), including in the final line, but keep the path's shape: `site-packages` versus `~/.local` can be the diagnosis. Drop tokens, keys and hostnames, and keep only the traceback, not the surrounding `pip freeze`.
+- **Third-party text.** The diffs and sessions in `agent-fix/`, and the code lines and tracebacks in the sets, quote other
+  people's projects and reports. They stay under their authors' terms, not this repository's MIT licence; they are here as
+  the evidence for a result. To have something removed, open an issue. One traceback comes from a Stack Overflow post
+  (CC BY-SA, linked in its `source`).
 - **One file per package:** `cases/<package>.jsonl`, named after the package in `expected.package`.
 - New cases start as `expected_pass`. After a run, each failure becomes `known_gap` with a backlog ID, or a bug to fix. Status records what we expect DepTime to do, so it may follow DepTime's output; expected answers may not.
 

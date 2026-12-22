@@ -17,6 +17,9 @@ for DT-QA-21, DT-QA-22 and DT-QA-24, and DepTime's index was fixed after some of
 `/deptime:fix-upgrade` was written on 2026-11-16 without running an agent on any of these tasks. No agent has been run
 on any of them.
 
+**Whose code this is.** The files in `diffs/` and `sessions/` (here and in `qa26/`, `qa27/`) quote the projects the tasks come
+from. That code stays under its authors' licences, not this repository's MIT licence.
+
 ## The tasks
 
 Every upgrade to a newer version with at least one use labelled `breaks` by running it, from two sets:

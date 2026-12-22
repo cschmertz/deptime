@@ -39,7 +39,7 @@ DepTime needs no AI model, but your coding agent can use it. On the newest test 
 </picture>
 </p>
 
-<p align="center"><sub><a href="https://github.com/cschmertz/deptime/blob/main/bench/model-alone/upgrades/2026-11h/results-2026-11-30.md">How this was measured</a></sub></p>
+<p align="center"><sub>On its own, a model answers from memory, with no tools. <a href="https://github.com/cschmertz/deptime/blob/main/bench/model-alone/upgrades/2026-11h/results-2026-11-30.md">How this was measured</a></sub></p>
 
 - **Facts, not guesses.** Answers come from comparing each library's own code release by release. They show the evidence and are the same every time.
 - **Private and free.** Open source (MIT), with no AI model in the loop. It runs on your machine, and your code and errors stay there.
@@ -92,7 +92,7 @@ Cursor, Codex, VS Code, Claude Desktop and other apps that speak MCP use the sam
 <details>
 <summary>Setup notes</summary>
 
-- **The data file.** The first time it runs, DepTime downloads its data (about 55 MB), then looks for newer data once a day. To stay fully offline, set `DEPTIME_OFFLINE=1`.
+- **The data file.** The first time it runs, DepTime downloads its data (about 55 MB, 880 MB once unpacked), then looks for newer data once a day. To stay fully offline, set `DEPTIME_OFFLINE=1`.
 - **Making sure your agent uses it.** Paste [this short block](integrations/snippets/agents-md-deptime.md) into your project's `AGENTS.md` (Codex and Cursor read it).
 - **Where it runs.** Linux, macOS and Windows, with Python 3.12 to 3.15. From a fresh install to the first answer takes about 10 seconds on Linux and Mac and 20 on Windows ([client tests](https://github.com/cschmertz/deptime/tree/main/bench/s5), [first-start tests](https://github.com/cschmertz/deptime/tree/main/bench/s7)).
 - **First start timing out on a Mac?** If your `uv` is the Intel version (an Intel Mac, or Intel Homebrew on an Apple-silicon Mac), the first install has to compile one dependency, which can take a few minutes, longer than most apps wait. Run `uvx deptime --help` once in a terminal first; after that it starts in seconds.
@@ -133,7 +133,7 @@ Every number here is a **first try**: the test cases and their right answers wer
 
 - **Checking updates:** on the newest test set, it found 336 of 340 breaks in real updates and wrongly flagged 2 of 7,079 uses that still work. For the other 4 breaks it said it couldn't tell rather than guess.
 - **On real pull requests:** of 264 Dependabot and Renovate updates, it failed 17. In 14 of them the update really had removed or changed something the project uses; the other 3 were false alarms ([results](https://github.com/cschmertz/deptime/blob/main/bench/upgrade-check/prs/results-2026-11-16.md)).
-- **Explaining errors:** from 191 real errors in GitHub issues and Stack Overflow, it named the right library, function and release 87% of the time (77% to 92% across six test sets). Claude Sonnet 5.5 and Opus 5.5, answering from memory, got 82% to 84%.
+- **Explaining errors:** from 191 real errors, nearly all from GitHub issues, it named the right library, function and release 87% of the time (77% to 92% across six test sets). Claude Sonnet 5.5 and Opus 5.5, answering from memory, got 82% to 84%.
 - **Fixing an update:** with `/deptime:fix-upgrade`, Claude fixed 50 of 58 broken updates it hadn't seen before, against 44 on its own, at about half the cost ([results](https://github.com/cschmertz/deptime/blob/main/bench/agent-fix/qa27/results-2026-11-17.md)). This is the command's third version; the first two didn't clearly beat Claude alone.
 
 Its weakest skill is suggesting a replacement: the right one is in its top three about half the time, so every answer says how sure it is.

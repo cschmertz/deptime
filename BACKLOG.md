@@ -159,6 +159,9 @@ In order. The first line of each phase is what it delivers.
 - [x] **DT-OSS-29**: input nested past what a parser follows is a file not read, not a crash; `--output` replaces only
   DepTime's own reports; `serve` believes no forwarded address by default and logs none; a release is tested and built
   apart from the token that publishes it, with a pinned build backend; docs/08 says what is really logged.
+- [x] **DT-QA-32**: tests for 9 lines a wrong edit could change unnoticed; a test keeps docs/04's code map complete and
+  the tool list small; the dataset's 6 known wrong labels are listed; 2026-11h's four hidden false alarms are stated; whose
+  licence the quoted project code is under.
 
 **Keywords that go into a catch-all, found by #89 (2026-12-12)**
 - [x] **DT-QA-30**: how often real code passes a keyword a function takes only through `**kwargs` (which DepTime

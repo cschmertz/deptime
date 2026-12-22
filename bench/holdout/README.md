@@ -103,7 +103,9 @@ for the name when the project also calls it; a name the project only reads still
 Breaks found by binding a call (a keyword not accepted, an argument now required) are checked by hand against the
 library's source at `to`, because a generated signature can disagree with what `__init__` takes (a pydantic model's is
 built from its fields). A use the source shows still works goes into `label-overrides.json` and is excluded; the ones
-checked and kept are listed there too.
+checked and kept are listed there too. **From the next set on** (decided 2026-12-22, before there is one), a call the
+source shows still runs counts as `works` instead: excluding it hides a false alarm DepTime shares with the probe, as it
+did for four uses of 2026-11h.
 
 A use that works is also **deprecated** when the probe finds, in `to`, evidence about the name itself (from 2026-11b on):
 reading it raises a deprecation warning whose message names it; the object carries its own `__deprecated__` (PEP 702; a

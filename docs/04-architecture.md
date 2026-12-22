@@ -34,7 +34,7 @@ DepTime is **local-first** ([ADR 0007](adr/0007-open-source-local-first.md)). Th
 | Mode | Command | Transport | Who uses it | Metering |
 |---|---|---|---|---|
 | **Local (default)** | `uvx deptime mcp` | stdio | Claude Code, Cursor, Codex, VS Code, Claude Desktop | none |
-| CLI | `deptime explain/history/check/diff/coverage` | terminal | humans, scripts | none |
+| CLI | `deptime explain/history/check/diff/check-upgrade/coverage` | terminal | humans, scripts | none |
 | Hosted (optional) | `deptime serve` | Streamable HTTP (stateless, spec 2026-07-28) + JSON | web clients that need a URL; demos | anonymous per-IP limits |
 | Index builder | `deptime ingest` + `deptime index pack` | n/a | CI and contributors | n/a |
 
@@ -44,18 +44,30 @@ DepTime is **local-first** ([ADR 0007](adr/0007-open-source-local-first.md)). Th
 |---|---|
 | `deptime/config.py` | `Settings` from env (home dir, index URL, offline, hosted options); loads `deptime/coverage.toml` |
 | `deptime/coverage.toml` | Packages, import names, tiers, version policy (shipped inside the wheel) |
+| `deptime/curated.toml`, `deptime/ingest/curated.py` | Replacements quoted from the libraries' migration guides, with the checks each must pass (ADR 0006) |
 | `deptime/ingest/pypi.py` | PEP 691 client, version policy, artifact choice, download, safe extraction |
 | `deptime/ingest/snapshot.py` | griffe → `ApiSnapshot`: public import paths, kinds, params, deprecation text |
 | `deptime/ingest/runtime_names.py` | Where a module binds names its source doesn't spell out, so the index can say it can't list them |
 | `deptime/ingest/diff.py`, `replacements.py` | Change events; "use X instead" mining, including at parameter level |
 | `deptime/ingest/pipeline.py` | One package end to end; snapshot cache; rebuilds its indexed releases from cache when PyPI is down; never wipes on empty runs |
 | `deptime/index/schema.sql`, `store.py` | SQLite schema (span encoding), atomic per-package rebuild, read queries |
+| `deptime/index/location.py` | Finds the index in use: a downloaded one has its build in its name, a local one doesn't |
 | `deptime/index/distribution.py` | `pack` (publish), `download`/`ensure_index` (consume), background refresh with hot swap |
 | `deptime/tracebacks.py` | Traceback → `ErrorSignal` (stdlib only, capped input) |
+| `deptime/models.py` | Every tool's result, field by field: the public contract |
 | `deptime/query.py` | `DepTime`: the six tools; deterministic; `set_store` for hot swaps |
+| `deptime/snippet.py` | Python source → the names and calls it uses from one package, read with `ast` |
+| `deptime/upgrade.py` | The upgrade check: a project's files, each use asked about at both versions, and the reports (Markdown, annotations, the agent block) |
+| `deptime/lockfiles.py` | Pinned versions from `uv.lock`, `poetry.lock`, `pyproject.toml` and requirements files, in the working tree or a git revision; what changed between two |
+| `deptime/suppressions.py` | What a project's `deptime.toml` leaves out |
+| `deptime/stdlib.py`, `stdlib_names.txt`, `stdlib_members.txt`, `stdlib_versions.txt` | What each Python version's standard library has (made by `tools/stdlib_names.py` and `tools/stdlib_members.py`) |
+| `deptime/untrusted.py` | `untrusted_text`, which every sentence taken from a library passes through on its way out ([08](08-privacy-and-security.md)) |
+| `deptime/programs.py` | The only place that starts another program (`git`, `gh`), from PATH's own folders |
+| `deptime/site.py` | The [rename maps](https://cschmertz.github.io/deptime/) (`python -m deptime.site build`) |
+| `deptime/bench.py` | The benchmark runner (`python -m deptime.bench`) and its regression gate |
 | `deptime/server/mcp_app.py` | `MCPServer` + tool registrations (names and descriptions are product copy) |
 | `deptime/server/http_app.py`, `metering.py` | Hosted mode: `/mcp`, `/v1/*`, `/healthz`, anonymous rate limits |
-| `deptime/cli.py` | `mcp`, `explain`, `history`, `check`, `diff`, `coverage`, `index pull|status|pack`, `ingest`, `serve` |
+| `deptime/cli.py` | `mcp`, `explain`, `history`, `check`, `diff`, `check-upgrade`, `coverage`, `index pull|status|pack`, `ingest`, `serve` |
 
 ## Data model
 

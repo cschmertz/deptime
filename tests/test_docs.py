@@ -121,3 +121,32 @@ def test_ci_runs_once_per_change():
     for name, body in jobs.items():
         job_ifs = [line.split("#", 1)[0].rstrip() for line in body.splitlines() if line.startswith("    if:")]
         assert job_ifs == [guard], f"{name}: {job_ifs}"
+
+
+@pytest.mark.skipif(SDIST, reason="docs/ is not included in the sdist")
+def test_the_code_map_names_every_module_and_command():
+    """docs/04's code map is where a new contributor looks first; it had fallen eleven modules behind (DT-QA-32)."""
+    code_map = (ROOT / "docs" / "04-architecture.md").read_text(encoding="utf-8").split("## Code map", 1)[1]
+    code_map = code_map.split("\n## ", 1)[0]
+    source = ROOT / "src" / "deptime"
+    named = set(re.findall(r"[\w/]+\.(?:py|toml|sql|txt)", code_map))
+    missing = [
+        str(path.relative_to(source))
+        for path in sorted(source.rglob("*"))
+        if path.suffix in {".py", ".toml", ".sql", ".txt"} and path.name != "__init__.py"
+        if f"deptime/{path.relative_to(source).as_posix()}" not in named and path.name not in named
+    ]
+    assert not missing
+    commands = re.findall(r'sub\.add_parser\(\s*"([\w-]+)"', (source / "cli.py").read_text(encoding="utf-8"))
+    assert (
+        len(commands) > 8
+        and [c for c in commands if f"`{c}`" not in code_map and f"`{c} " not in code_map] == []
+    )
+
+
+@pytest.mark.skipif(SDIST, reason="site/ is not included in the sdist")
+def test_the_sites_readme_lists_every_map():
+    from deptime.site import MIGRATIONS
+
+    text = (ROOT / "site" / "README.md").read_text(encoding="utf-8")
+    assert [m.title for m in MIGRATIONS if m.title not in text] == []

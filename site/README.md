@@ -7,12 +7,33 @@ Generator: `uv run python -m deptime.site build --out site/dist [--index PATH] [
 2. lists the module-level names removed with no stated replacement;
 3. writes one page per migration, `index.html`, `llms.txt` and, with `--base-url`, `sitemap.xml`.
 
-| Page | Diff |
-|---|---|
-| MCP Python SDK 1.x → 2.x | `mcp` last 1.x → 2.x |
-| LangChain 0.3 → 1.x | `langchain`, `langchain-core`, `langchain-community` |
-| google-generativeai → google-genai | cross-package (needs DT-DATA-07) |
-| pydantic v1 → v2 | `pydantic` 1.10.x → 2.x |
-| openai 0.x → 1.x | `openai` 0.28 → 1.x |
+The maps, `MIGRATIONS` in `src/deptime/site.py` (a new one goes there and here):
 
-Deploy target: Cloudflare Pages.
+| Page | From |
+|---|---|
+| MCP Python SDK 1.x → 2.x | `mcp` |
+| LangChain 0.3 → 1.x | `langchain`, `langchain-core` |
+| google-generativeai → google-genai | `google-generativeai`'s curated hints |
+| pydantic v1 → v2 | `pydantic` |
+| openai 0.x → 1.x | `openai` |
+| httpx 0.27 → 0.28 | `httpx` |
+| NumPy 1.x → 2.0 | `numpy` |
+| pandas 1.x → 2.x | `pandas` |
+| pandas 2.x → 3.x | `pandas` |
+| Polars 0.20 → 1.x | `polars` |
+| Polars 1.x → 2.x | `polars` |
+| Gradio 3.x → 4.x | `gradio` |
+| Gradio 4.x → 5.x | `gradio` |
+| Gradio 5.x → 6.x | `gradio` |
+| FastMCP 2.x → 3.x | `fastmcp` |
+| FastMCP 3.x → 4.x | `fastmcp` |
+| Pydantic AI 1.x → 2.x | `pydantic-ai-slim` |
+| huggingface_hub 0.x → 1.x | `huggingface-hub` |
+| Pillow 9.x → 10.x | `pillow` |
+| urllib3 1.x → 2.x | `urllib3` |
+| marshmallow 3.x → 4.x | `marshmallow` |
+| Werkzeug 2.x → 3.x | `werkzeug` |
+| pypdf 3.x → 4.x | `pypdf` |
+
+Published at <https://cschmertz.github.io/deptime/> (GitHub Pages) by `.github/workflows/pages.yml`, after every index build and
+when the generator changes. Nothing here is deployed by hand.

@@ -50,6 +50,17 @@ async def test_mcp_tools_listed_and_callable(dt):
 
 
 @pytest.mark.anyio
+async def test_the_tool_list_stays_small(dt):
+    """Every client puts the names, descriptions and parameters in the model's context, about 2,100 tokens on 2026-12-22;
+    some add the result schemas, about 12,000 more (DT-QA-32). A rise past these is a choice to make, not to find."""
+    async with Client(build_mcp(dt)) as client:
+        tools = (await client.list_tools()).tools
+    asked = sum(len(t.name) + len(t.description or "") + len(json.dumps(t.input_schema)) for t in tools)
+    answered = sum(len(json.dumps(t.output_schema or {})) for t in tools)
+    assert asked < 9_500 and answered < 52_000, (asked, answered)
+
+
+@pytest.mark.anyio
 async def test_every_tool_parameter_is_described(dt):
     # Agents read parameter intent from the schema (Glama's TDQS grades it too); a bare name is a guess.
     async with Client(build_mcp(dt)) as client:

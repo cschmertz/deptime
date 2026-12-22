@@ -12,7 +12,7 @@ from deptime import cli, snippet, upgrade
 from deptime.config import PackageSpec
 from deptime.index.store import IndexStore
 from deptime.ingest.snapshot import ApiSnapshot, SymbolRecord
-from deptime.models import DependencyChange, SymbolQuery
+from deptime.models import DependencyChange, SymbolCheck, SymbolQuery, UpgradeBreak
 from deptime.query import DepTime
 from deptime.suppressions import Suppression
 from deptime.upgrade import check_upgrade, own_modules, project_files, to_markdown
@@ -1597,3 +1597,35 @@ def test_a_replacement_that_means_the_opposite_says_so_in_the_report():
     md = to_markdown(_one_break(replacements=[r]))
     assert "Try `allow_copy` (deprecation_message, confidence 0.60). It means the opposite, so change" in md
     assert "try allow_copy (it means the opposite, so change the value too)" in md
+
+
+# ------------------------------------------------- code a changed line could break unnoticed (DT-QA-32)
+def test_one_files_calls_dont_excuse_anothers(dt):
+    """Each call is judged by itself: a call elsewhere with fewer arguments, or a `*args`, says nothing about this one."""
+    files = {
+        "a.py": "import httpx\nhttpx.Client(1, 2, 3, 4, 5, 6, 7, 8, 9)\nhttpx.Client(proxies={})\n",
+        "b.py": "import httpx\nhttpx.Client()\nhttpx.Client(*args)\nhttpx.Client(**options)\n",
+    }
+    change = DependencyChange(package="httpx", from_version="0.27.2", to_version="0.28.1")
+    for order in (files, dict(reversed(files.items()))):
+        breaks = check_upgrade(dt, "p", order, [change]).checked[0].breaks
+        assert {(at.file, at.line) for b in breaks for at in b.locations} == {("a.py", 3)}
+
+
+def test_naming_a_function_that_only_raises_is_no_call_to_it():
+    check = SymbolCheck(path="p.f", status="present", raises="use g")
+    assert upgrade._flags(check, called=True) == [("raises", None)]
+    assert upgrade._flags(check, called=False) == []
+
+
+def test_a_name_that_starts_like_a_missing_one_is_its_own_break():
+    """numpy.Infinity isn't a member of numpy.Inf: folded under it, its own replacement went unsaid."""
+
+    def gone(path: str) -> UpgradeBreak:
+        return UpgradeBreak(path=path, kind="missing", explanation="")
+
+    folded = upgrade._fold([gone("numpy.Inf"), gone("numpy.Infinity"), gone("numpy.Inf.real")])
+    assert [(b.path, [u.path for u in under]) for b, under in folded] == [
+        ("numpy.Inf", ["numpy.Inf.real"]),
+        ("numpy.Infinity", []),
+    ]

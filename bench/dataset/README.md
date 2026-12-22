@@ -197,6 +197,18 @@ its other side, and a package also counted under its import name.
 first run, DepTime was fixed on its misses, and `dev` is what it was built from. Use them to compare answer by answer,
 not as an out-of-sample score; `results.md` has them in full.
 
+## Known errors in v1
+
+v1 stays as published, so scores on it compare. These six labels were found wrong since; a v2 will have them right
+([errata.jsonl](https://github.com/cschmertz/deptime/blob/main/bench/dataset/errata.jsonl) has the full ids and the evidence):
+
+| Use | Upgrades | v1 says | It |
+|---|---|---|---|
+| huggingface_hub calls passing `proxies=`, `force_filename=` or `local_dir_use_symlinks=` | `pin-easonxiao-888__mambatree-huggingface-hub-up` (2), `pin-ahmedheakl__mobile-o-v2-huggingface-hub-up`, `pin-ylong52__aliyun-indextts2-huggingface-hub-up` | `breaks` | works: 2.4.0 drops the keyword with a warning |
+| `weaviate.Client(...)` | `pin-christianrice__rag-coding-assistant-weaviate-client-up`, `pr-paruff__fawkes-2285-weaviate-client` | `works` | breaks: at 4.x it only raises |
+
+Four tracebacks (`python-*`) still have the reporter's account name in a path; a v2 will replace those too.
+
 ## Limits
 
 - **What a label covers.** A use `works` when its name resolves and its call binds at `to`. A change in behaviour

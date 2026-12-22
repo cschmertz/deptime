@@ -317,3 +317,18 @@ def test_now_raises_is_where_a_callable_starts_raising():
     ]
     assert diff_snapshots(raising, reworded) == []
     assert diff_snapshots(raising, works) == []
+
+
+def test_a_parameters_new_deprecation_text_is_an_event():
+    """The later text can name what the first one didn't: the replacement, or the release it goes in (DT-QA-32)."""
+
+    def snap(version: str, message: str) -> ApiSnapshot:
+        params = [{"name": "old", "kind": "positional or keyword", "default": "None"}]
+        f = SymbolRecord("p.f", "function", "p.f", params, deprecated_params={"old": message})
+        return ApiSnapshot("p", version, ["p"], {"p": SymbolRecord("p", "module", "p"), "p.f": f})
+
+    first, second = snap("1.0", "'old' is deprecated"), snap("1.1", "'old' is deprecated, use 'new'")
+    assert [(e.kind, e.detail["param"]) for e in diff_snapshots(first, second)] == [
+        ("param_deprecated", "old")
+    ]
+    assert diff_snapshots(second, second) == []

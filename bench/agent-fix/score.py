@@ -27,6 +27,7 @@ import subprocess
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
+from statistics import median
 from types import SimpleNamespace
 
 HERE = Path(__file__).resolve().parent
@@ -750,12 +751,12 @@ def report(rows: list[dict], tasks: dict, failed: set[str], flagged) -> list[str
         rs = by_arm[x]
         if not rs:
             continue
-        med = lambda v: sorted(v)[len(v) // 2] if v else 0  # noqa: E731
+        med = lambda v: median(v) if v else 0  # noqa: E731
         mins = [r["s"]["wall_s"] / 60 for r in rs]
         turns = [(r["s"].get("result") or {}).get("num_turns") or 0 for r in rs]
         toks = [((r["s"].get("result") or {}).get("usage") or {}).get("output_tokens") or 0 for r in rs]
         out.append(
-            f"| {x} | {med(mins):.1f} | {med(turns)} | {med(toks)} | {sum(r['s']['timed_out'] for r in rs)} |"
+            f"| {x} | {med(mins):.1f} | {med(turns):g} | {med(toks):.0f} | {sum(r['s']['timed_out'] for r in rs)} |"
         )
 
     c_rs = by_arm["C"]

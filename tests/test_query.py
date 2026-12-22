@@ -3973,3 +3973,20 @@ def test_an_unlisted_opposite_with_no_text_reads_as_a_rename():
     dt = inverted_dt()
     f = _rejected(dt, "read", "retry")
     assert f.fix is not None and f.fix.new == "no_retry"
+
+
+def test_an_events_alternatives_say_which_ones_mean_the_opposite():
+    """`symbol_history`'s `replacements` had `strict` -> `lax` at 0.6 and its `param_deprecated` event still at 0.8."""
+    dt = inverted_dt(known=(("retry", "no_retry"),))
+    opposite = {"confidence": 0.6, "means_opposite": True}
+    for events in (dt.symbol_history("p9", "p9.read").events, dt.diff_versions("p9", "1.0", "1.5").events):
+        said = {
+            e.detail["param"]: e.detail["alternatives"]
+            for e in events
+            if e.kind == "param_deprecated" and e.path == "p9.read"
+        }
+        assert said == {
+            "strict": [{"target": "lax", **opposite}],
+            "retry": [{"target": "no_retry", **opposite}],
+            "size": [{"target": "width", "confidence": 0.8}],
+        }

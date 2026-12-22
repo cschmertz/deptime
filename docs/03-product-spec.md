@@ -105,6 +105,7 @@ All tools are read-only and idempotent, and return structured output (pydantic m
 - Reports first and last indexed release, `present_in_latest`, the signature at the last release where the symbol was seen, events (added, removed, deprecated, param changes, moved), and replacements.
 - `ever_seen: false` means no indexed release ever exposed that path. This is the "you probably hallucinated this" signal, unless `note` says that the index can't tell.
 - A path with no row at the newest release is read as `check_symbols` reads it (DT-CORE-102). One that another package provides (`fastapi.FastAPI.mount` is starlette's) has `ever_seen` and `present_in_latest` true, with no `first_seen` or `last_seen` of its own, and `note` says where it comes from.
+- In a `param_deprecated` event, `detail.alternatives` has the arguments its text offers. One that takes the reverse of the old value has `means_opposite: true` and a confidence of 0.6 at most (DT-CORE-97).
 
 ### `check_symbols(package, version, symbols[{path, kwargs[]}]) → CheckSymbolsResult`
 

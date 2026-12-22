@@ -36,6 +36,7 @@ from deptime.index.store import IndexStore
 from deptime.ingest.curated import CURATED_CONFIDENCE, hints_for
 from deptime.ingest.diff import is_required
 from deptime.ingest.replacements import (
+    INVERTED_CONFIDENCE,
     clean_evidence,
     expand_alias,
     init_deprecates_class,
@@ -733,12 +734,26 @@ class DepTime:
         return self.store.release(name, self.store.version_at(name, ordinal))
 
     def _event(self, name: str, row: sqlite3.Row, affects: list[str] | None = None) -> HistoryEvent:
+        detail = json.loads(row["detail"])
+        if row["kind"] == "param_deprecated" and detail.get("alternatives"):
+            # The event keeps the score its own text earned; another text of the package may say that the new argument
+            # means the opposite, which only the replacement knows (DT-CORE-97).
+            label = f"{row['path']}({detail.get('param')})"
+            opposite = {
+                r["target"]
+                for r in self._param_hints(name, row["path"])
+                if r["path"] == label and inverts(r["evidence"])
+            }
+            for alt in detail["alternatives"]:
+                if alt["target"] in opposite:
+                    alt["confidence"] = min(alt["confidence"], INVERTED_CONFIDENCE)
+                    alt["means_opposite"] = True
         return HistoryEvent(
             path=row["path"],
             version=self._version(name, row["ordinal"]) or "?",
             prev_version=self._version(name, row["prev_ordinal"]),
             kind=row["kind"],
-            detail=json.loads(row["detail"]),
+            detail=detail,
             affects=affects or [],
         )
 

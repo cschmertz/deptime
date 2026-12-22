@@ -84,6 +84,8 @@ Names a release has but the index can't see are no longer reported as gone or as
   because it had never seen them (DT-CORE-102).
 - An error about a plain Python value (`'str' object has no attribute 'decode'`) is no longer answered with an attribute
   of the same name in an installed library, such as pandas' `Series.str` (DT-CORE-102).
+- An argument whose replacement means the opposite is marked in the event too: `detail.alternatives` has it at 0.6 with
+  `means_opposite`. Only `replacements` said so, and the event still showed 0.8 (DT-CORE-97).
 
 ## [1.4.0] - 2026-12-21
 

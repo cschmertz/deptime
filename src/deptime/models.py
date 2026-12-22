@@ -108,7 +108,8 @@ class HistoryEvent(BaseModel):
     prev_version: str | None = Field(default=None, description="Indexed version it was compared against.")
     kind: str = Field(
         description="added | removed | deprecated | param_added | param_removed | param_kind_changed | kind_changed | moved"
-        " | param_deprecated | param_now_required (a default was removed) | param_now_optional (a default was added)"
+        " | param_deprecated (`detail.alternatives`: the arguments its text offers; `means_opposite` marks one that takes"
+        " the reverse of the old value) | param_now_required (a default was removed) | param_now_optional (a default was added)"
         " | now_raises (the callable's body now does nothing but raise `detail.message`)"
     )
     detail: Annotated[dict[str, Any], AfterValidator(untrusted_detail)] = Field(default_factory=dict)

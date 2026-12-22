@@ -61,12 +61,24 @@ are data: they can grow in any release.)
 
 ## [Unreleased]
 
+### Added
+- Two values of a `check_upgrade` notice's `status`: `caught` and `guarded` (below, DT-CORE-99).
+
 ### Changed
+- `check-upgrade` no longer fails on code that handles both versions: a fallback import after `except ImportError`, a
+  check of the package's version or of what it has (`hasattr`), or `if TYPE_CHECKING`. Such a use is a `guarded`
+  notice. Code that catches the failure and goes on without the feature is a `caught` notice: it doesn't fail the
+  check either, but the report's first lines count them, GitHub shows a warning on each, and the block for coding
+  agents lists them (DT-CORE-99).
 - `check-upgrade` judges each call by itself. Calls to one function used to be merged, so one correct call hid a broken
   one and the check passed (django 4.0's `get_random_string()` beside `get_random_string(50)`), and one broken call
   marked the correct ones as errors (pandas 2.0's `concat(x, 1)`). Calls that fail in different ways are now separate
   breaks, each with its own lines, and a deprecated argument is listed only at the calls that pass it. `check_symbols`
   with `code` lists a required argument in `missing_args` when any call leaves it out (DT-CORE-98).
+
+### Fixed
+- `check-upgrade` and `check_symbols` with `code` read a file to its end when it imports a package with a fallback:
+  after `except ImportError: httpx = None`, every use of `httpx` in the file was skipped (DT-CORE-99).
 
 ## [1.3.2] - 2026-12-21
 

@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 import subprocess
+import textwrap
+
+import pytest
 
 from deptime import cli, snippet, upgrade
 from deptime.config import PackageSpec
@@ -680,6 +683,334 @@ def test_a_deprecated_argument_is_listed_at_the_calls_that_pass_it():
     got = [(n.path, n.status, n.detail, n.new, [loc.line for loc in n.locations]) for n in pkg.notices]
     assert pkg.breaks == []
     assert got == [("lib.concat", "deprecated", "copy is deprecated.", True, [3])]
+
+
+# ---------------------------------------------------------------------- code that handles both versions (DT-CORE-99)
+def _verdict(code: str, frm: str = "0.26.0", to: str = "0.28.1") -> tuple[list, list, list]:
+    """The lines of the breaks, of the uses the code around them handles (`guarded`), and of those it only catches,
+    with nothing in their place (`caught`), for an update of the synthetic httpx: `OldThing` goes, `NewThing` comes,
+    and `Client` and `request` stop taking `proxies`."""
+    from deptime.config import Coverage, VersionPolicy
+
+    store = IndexStore.memory()
+    store.rebuild_package(HTTPX, SNAPSHOTS, RELEASED_AT)
+    policy = VersionPolicy(since=None, recent_months=12, include_prereleases=False, include_yanked=False)
+    dt = DepTime(store, Coverage(policy=policy, packages=(HTTPX,)))
+    res = check_upgrade(dt, "p", {"a.py": code}, [_change(frm, to)])
+    assert res.files_unreadable == []
+    (pkg,) = res.checked
+
+    def lines(status: str) -> list[int]:
+        return sorted({loc.line for n in pkg.notices if n.status == status for loc in n.locations})
+
+    return sorted({loc.line for b in pkg.breaks for loc in b.locations}), lines("guarded"), lines("caught")
+
+
+HANDLED = {
+    "fallback after": """
+        try:
+            from httpx import NewThing as Thing
+        except ImportError:
+            from httpx import OldThing as Thing
+        Thing()
+        """,
+    "fallback first": """
+        try:
+            from httpx import OldThing as Thing
+        except ImportError:
+            from httpx import NewThing as Thing
+        Thing()
+        """,
+    "a missing attribute": """
+        import httpx
+        try:
+            Thing = httpx.OldThing
+        except AttributeError:
+            Thing = httpx.NewThing
+        """,
+    "a rejected keyword": """
+        import httpx
+        try:
+            c = httpx.Client(proxy=p)
+        except TypeError:
+            c = httpx.Client(proxies=p)
+        """,
+    "any exception, around imports alone": """
+        try:
+            from httpx import OldThing as Thing
+        except Exception:
+            from httpx import NewThing as Thing
+        """,
+    "version check": """
+        import httpx
+        from packaging.version import Version
+        if Version(httpx.__version__) >= Version("0.28"):
+            c = httpx.Client(proxy=p)
+        else:
+            c = httpx.Client(proxies=p)
+        """,
+    "version check in a name": """
+        import httpx
+        NEW = tuple(int(x) for x in httpx.__version__.split(".")[:2]) >= (0, 28)
+        c = httpx.Client(proxy=p) if NEW else httpx.Client(proxies=p)
+        """,
+    "version from the metadata": """
+        import httpx
+        from importlib.metadata import version
+        if version("httpx") < "0.28":
+            c = httpx.Client(proxies=p)
+        """,
+    "a flag from the project's own compat module": """
+        import httpx
+        from .compat import HTTPX_GE_028
+        if not HTTPX_GE_028:
+            c = httpx.Client(proxies=p)
+        """,
+    "hasattr": """
+        import httpx
+        T = httpx.OldThing if hasattr(httpx, "OldThing") else httpx.NewThing
+        """,
+    "the signature": """
+        import httpx, inspect
+        if "proxies" in inspect.signature(httpx.Client).parameters:
+            c = httpx.Client(proxies=p)
+        """,
+    "an early return": """
+        import httpx
+        def client(p):
+            if hasattr(httpx, "NewThing"):
+                return httpx.Client(proxy=p)
+            return httpx.Client(proxies=p)
+        """,
+    "a skipped test": """
+        import httpx, pytest
+        @pytest.mark.skipif(httpx.__version__ >= "0.28", reason="old")
+        def test_old():
+            httpx.Client(proxies=p)
+        """,
+    "type checking only": """
+        from typing import TYPE_CHECKING
+        if TYPE_CHECKING:
+            from httpx import OldThing
+        def f(x: "OldThing"): ...
+        """,
+    "another package's name instead": """
+        try:
+            from httpx import OldThing as Thing
+        except ImportError:
+            from other import Thing
+        Thing()
+        """,
+    "a definition of its own instead": """
+        try:
+            from httpx import OldThing
+        except ImportError:
+            class OldThing: ...
+        OldThing()
+        """,
+}
+# The update switches these off without a word: they don't fail the check, but the report says so up front.
+CAUGHT = {
+    "optional, and used only where it was imported": """
+        try:
+            from httpx import OldThing
+            OldThing().run()
+        except ImportError:
+            pass
+        """,
+    "optional, used later": """
+        try:
+            from httpx import OldThing
+        except ImportError:
+            OldThing = None
+        def f():
+            return OldThing() if OldThing else None
+        """,
+    "suppress": """
+        import contextlib
+        with contextlib.suppress(ImportError):
+            from httpx import OldThing
+        """,
+    "a tuple of exceptions": """
+        try:
+            from httpx import OldThing
+        except (KeyError, ImportError):
+            OldThing = None
+        """,
+    "a flag for the feature": """
+        try:
+            from httpx import OldThing
+            HAS_THING = True
+        except ImportError:
+            import logging
+            logging.warning("no httpx")
+            HAS_THING = False
+        def f():
+            if HAS_THING:
+                OldThing().run()
+        """,
+}
+
+
+@pytest.mark.parametrize("name", HANDLED)
+def test_code_that_handles_both_versions_is_no_break(name):
+    """DT-CORE-99: it ran on both versions and still failed the check."""
+    breaks, guarded, caught = _verdict(textwrap.dedent(HANDLED[name]))
+    assert breaks == [] and guarded and caught == [], name
+
+
+@pytest.mark.parametrize("name", CAUGHT)
+def test_a_failure_that_is_caught_with_nothing_in_its_place_is_told_apart(name):
+    breaks, _, caught = _verdict(textwrap.dedent(CAUGHT[name]))
+    assert breaks == [] and caught, name
+
+
+BROKEN = {
+    "the code after a minimum version check": """
+        import httpx
+        if httpx.__version__ < "0.20":
+            raise ImportError("httpx is too old")
+        else:
+            c = httpx.Client(proxies=p)
+        """,
+    "the exception a handler names": """
+        import httpx
+        try:
+            run()
+        except httpx.OldThing:
+            pass
+        """,
+    "the handler gives up": """
+        try:
+            from httpx import OldThing
+        except ImportError as e:
+            raise RuntimeError("install httpx") from e
+        """,
+    "the handler exits": """
+        import sys
+        try:
+            from httpx import OldThing
+        except ImportError:
+            print("install httpx")
+            sys.exit(1)
+        """,
+    "another exception": """
+        import httpx
+        try:
+            httpx.OldThing()
+        except ImportError:
+            pass
+        """,
+    "the module is there, the name isn't": """
+        try:
+            from httpx import OldThing
+        except ModuleNotFoundError:
+            OldThing = None
+        """,
+    "any exception, around ordinary code": """
+        import httpx
+        try:
+            c = httpx.Client(proxies=p)
+            c.get("u")
+        except Exception as e:
+            print(e)
+        """,
+    "an optional package that is installed": """
+        try:
+            import httpx
+            HAS_HTTPX = True
+        except ImportError:
+            httpx = None
+            HAS_HTTPX = False
+        if HAS_HTTPX:
+            httpx.Client(proxies=p)
+        """,
+    "Python's version": """
+        import httpx, sys
+        if sys.version_info >= (3, 11):
+            httpx.Client(proxies=p)
+        """,
+    "another package's version": """
+        import httpx, numpy
+        if numpy.__version__ >= "2":
+            httpx.Client(proxies=p)
+        """,
+    "a function defined in the try, called later": """
+        import httpx
+        try:
+            def client():
+                return httpx.Client(proxies=p)
+        except TypeError:
+            pass
+        """,
+    "the branch that isn't type checking": """
+        from typing import TYPE_CHECKING
+        if TYPE_CHECKING:
+            from httpx import NewThing
+        else:
+            from httpx import OldThing
+        """,
+    "an object that has the attribute": """
+        import httpx
+        if hasattr(self, "proxies"):
+            httpx.Client(proxies=self.proxies)
+        """,
+}
+
+
+@pytest.mark.parametrize("name", BROKEN)
+def test_code_that_only_looks_guarded_still_breaks(name):
+    breaks, guarded, caught = _verdict(textwrap.dedent(BROKEN[name]))
+    assert breaks and guarded == [] and caught == [], name
+
+
+def test_a_fallback_that_runs_and_fails_is_the_break():
+    """The first import fails at the new version, so the second one runs, and it is gone too."""
+    code = "try:\n    from httpx import OldThing as T\nexcept ImportError:\n    from httpx import OldThing as T\n"
+    assert _verdict(code) == ([4], [2], [])
+
+
+def test_a_name_kept_by_its_try_is_still_read_after_the_fallback():
+    """`except ImportError: httpx = None` made the reader forget `httpx`, so nothing after it was checked."""
+    code = "try:\n    import httpx\nexcept ImportError:\n    httpx = None\nhttpx.Client(proxies=1)\n"
+    assert _verdict(code) == ([5], [], [])
+
+
+def test_a_name_its_try_left_unbound_breaks_where_the_module_uses_it():
+    """`except ImportError: pass`, then a class body that calls the name: NameError as soon as it is imported. In a
+    function it depends on who calls it."""
+    code = "try:\n    from httpx import OldThing\nexcept ImportError:\n    pass\n"
+    assert _verdict(code + "class A:\n    thing = OldThing()\n") == ([6], [], [2])
+    assert _verdict(code + "def f():\n    return OldThing()\n") == ([], [], [2, 6])
+
+
+def test_caught_failures_are_in_the_headline_the_block_and_the_annotations(dt):
+    code = "try:\n    from httpx import OldThing\nexcept ImportError:\n    OldThing = None\n"
+    res = check_upgrade(dt, "p", {"a.py": code}, [_change("0.26.0", "0.28.1")])
+    assert res.breaks == 0
+    report = to_markdown(res)
+    assert "**No breaks found**" in report
+    assert (
+        "1 use stops working at the new version where the code catches the failure" in report.split("###")[0]
+    )
+    body, hand = report.split("For a coding agent", 1)
+    assert "- `httpx.OldThing`" in body and "`a.py:2`" in body
+    assert "goes on without" in hand and "- a.py:2: httpx.OldThing in httpx 0.28.1" in hand
+    (line,) = upgrade.to_annotations(res).splitlines()
+    assert line.startswith("::warning file=a.py,line=2,title=DepTime%3A httpx.OldThing")
+
+
+def test_guarded_uses_are_listed_in_the_report_and_never_fail_the_check(dt):
+    code = textwrap.dedent(HANDLED["version check"]) + "httpx.request('GET', 'u', proxies=p)\n"
+    res = check_upgrade(dt, "p", {"a.py": code}, [_change("0.27.2", "0.28.1")])
+    assert res.breaks == 1
+    (n,) = [n for n in res.checked[0].notices if n.status == "guarded"]
+    assert (n.path, n.kwarg, [loc.line for loc in n.locations]) == ("httpx.Client", "proxies", [7])
+    assert "doesn't take the keyword `proxies`" in n.detail and "version" in n.detail
+    report = to_markdown(res)
+    body, hand = report.split("For a coding agent", 1)
+    assert "`a.py:7`" in body and "a.py:7" not in hand and "a.py:8" in hand
+    assert "a.py,line=7" not in upgrade.to_annotations(res)
 
 
 def test_warnings_about_project_code_stay_quiet(dt, recwarn):

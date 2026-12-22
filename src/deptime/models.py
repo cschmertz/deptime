@@ -495,10 +495,14 @@ class UpgradeBreak(BaseModel):
 
 class UpgradeNotice(BaseModel):
     path: str
-    status: Literal["deprecated", "unknown", "failing_before"] = Field(
+    status: Literal["deprecated", "unknown", "failing_before", "caught", "guarded"] = Field(
         description="deprecated: present but deprecated at to_version; unknown: the index can't tell (`detail` says"
         " why), which never fails the check; failing_before: check_symbols flags it at from_version too, so the"
-        " update doesn't cause it (the code may never run, or the reader misread it)."
+        " update doesn't cause it (the code may never run, or the reader misread it); caught: it fails at to_version,"
+        " but the code catches that (`except ImportError: pass`) and goes on without it, so the update may switch"
+        " something off quietly, which isn't counted as a break; guarded: it would fail at to_version, but the code"
+        " handles both versions (a fallback import, a check of the version or of what the package has, `if"
+        " TYPE_CHECKING`)."
     )
     detail: UntrustedText = Field(
         default=None,
@@ -514,8 +518,8 @@ class UpgradeNotice(BaseModel):
     kwarg: str | None = Field(
         default=None,
         description="For unknown: the keyword DepTime can't check, which the callable takes only through its"
-        " `**kwargs` at to_version (check_symbols' `unchecked_kwargs`, DT-CORE-94); `locations` are the calls that"
-        " pass it.",
+        " `**kwargs` at to_version (check_symbols' `unchecked_kwargs`, DT-CORE-94). For caught and guarded: the keyword that isn't"
+        " accepted. `locations` are the calls that pass it.",
     )
     locations: list[UseLocation] = Field(default_factory=list)
 

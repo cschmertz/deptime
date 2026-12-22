@@ -35,7 +35,11 @@ jobs:
 4. For each changed package that DepTime covers, it reads every use of that package in the project's Python files and
    checks each one against the index at the new version. A use fails the check when the index shows it failing at the
    new version and not at the old one: a removed name, a keyword that's no longer accepted, an argument that's now
-   required, or a call to something that only raises.
+   required, or a call to something that only raises. Two kinds of code don't fail it, and the report lists both:
+   - **code that handles both versions:** a fallback import, a check of the package's version or of what it has
+     (`hasattr`), or an import for type checkers only;
+   - **code that catches the failure and goes on without it** (`except ImportError: pass`). It still runs, but the
+     update may switch a feature off, so the report's first lines say how many there are and each one gets a warning.
 5. An update to a release the index doesn't have yet (it is rebuilt twice a day) isn't checked: the summary says
    "Not checked" and a warning marks it, and the step passes. Re-run the job later to check it. When the check can't
    run at all (no index, a lockfile it can't read), the step fails, whatever `fail-on-break` says.

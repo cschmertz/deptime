@@ -110,7 +110,8 @@ In order. The first line of each phase is what it delivers.
   passed with every uvicorn name reported gone (48 of 7,419 answers).
 - [x] **DT-CORE-98** (2026-12-21): `check-upgrade` judges each call by itself: a correct call hid a broken one (django
   4.0's `get_random_string()`), and one bad call marked the good ones.
-- [ ] **DT-CORE-99**: imports guarded by `except ImportError` or a version check don't fail the check · `P1` `M`
+- [x] **DT-CORE-99** (2026-12-21): code that handles both versions doesn't fail the check, and code that catches the
+  failure with nothing in its place is told apart, up front, since the update may switch a feature off.
 - [ ] **DT-CORE-100**: in a repository with several pinned projects, an update is checked against its own project's
   code only · `P1` `M`
 - [ ] **DT-CORE-101**: a pin file DepTime can't read (`Pipfile.lock`, `pdm.lock`, a folder with a non-ASCII name) is

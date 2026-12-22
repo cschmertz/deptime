@@ -34,6 +34,8 @@ as it is, but if you find another use this update breaks, fix that too.
 4. Uses under "DepTime can't tell" may or may not break: DepTime couldn't follow them. Check each one yourself in
    the new version's source or release notes, and fix it the same way if it's broken. Do this even when the check
    exits 0.
+   Uses under "Stops working, but the code catches the failure" switch a feature off without an error: fix each one
+   the same way, unless the project no longer needs it. Leave the uses in code that handles both versions.
    Deprecations still work, and uses flagged at the old version too aren't caused by this update: leave both.
 5. Run the same command again, and repeat until it exits 0 or only breaks you couldn't fix remain. Then delete the
    report (`rm .deptime-report.md`), and report each line you changed, each unsure use you checked and what you

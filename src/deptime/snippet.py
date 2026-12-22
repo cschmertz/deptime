@@ -4,12 +4,20 @@ Read with `ast`, never run. What counts: the package's modules and names it impo
 off them (`np.linalg.norm`), the keyword arguments of each call to one (`httpx.Client(timeout=5)`), and the attributes
 it reads off an object it builds by calling one (`client = httpx.Client()` then `client.get(...)`), which only count
 once the index shows the call builds a class (`query.py`).
+
+Each use also says what guards it (DT-CORE-99): a `try` that catches its failure by name, the fallback such a `try` runs
+instead, or a test of the package's version or of what it has. `upgrade.py` decides what a guard excuses, since that
+takes both versions' answers.
 """
 
 from __future__ import annotations
 
 import ast
+import re
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
+from typing import Literal
 
 MAX_CODE_CHARS = 100_000
 
@@ -28,7 +36,32 @@ class Call:
     kwargs: tuple[str, ...] = ()
 
 
+@dataclass(eq=False)
+class Attempt:
+    """The body of a `try` (or `with suppress(...)`): the uses it holds, in order, and whether its handler puts
+    something in their place (another import or definition of the name, another use of the package)."""
+
+    sites: list[Site] = field(default_factory=list)
+    replaced: bool = False
+
+
 @dataclass(frozen=True)
+class Guard:
+    """What decides whether a use runs, or what happens when it fails:
+
+    - caught: in the body of a `try` that handles `catches` and goes on (nothing, when its handlers raise again);
+    - fallback: in the handler of `catches`, so it runs only when the body fails;
+    - flag: under a name such a `try` sets on both ways out (`HAS_X = True`, `HAS_X = False`);
+    - condition: under a test of the package's version or of what it has;
+    - types: under `if TYPE_CHECKING`, which never runs.
+    """
+
+    kind: Literal["caught", "fallback", "flag", "condition", "types"]
+    attempt: Attempt | None = None
+    catches: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True, eq=False)
 class Site:
     """One use of the package in the code: what, on which line, and what it passes when it is a call (DT-CORE-98:
     each call is judged by itself, so a correct one can't hide a broken one)."""
@@ -36,6 +69,13 @@ class Site:
     key: Key
     line: int
     call: Call | None = None
+    # How the code names it, which decides what a missing one raises: `import a.b` and the module of a `from` import
+    # (ModuleNotFoundError), a name imported from one (ImportError), an attribute (AttributeError), or a name bound
+    # earlier, whose import is what fails.
+    how: Literal["module", "import", "attribute", "name"] = "name"
+    guards: tuple[Guard, ...] = ()
+    bound: tuple[Guard, ...] = ()  # the guards the name it goes through was bound under, elsewhere
+    in_function: bool = False  # it runs when something calls it, not when the module is imported
 
 
 @dataclass
@@ -77,17 +117,122 @@ def _toward(path: str, roots: tuple[str, ...]) -> bool:
     return _within(path, roots) or any(r.startswith(path + ".") for r in roots)
 
 
+# The exceptions a use of a package that isn't there, or doesn't take these arguments, raises. A handler that names one
+# is written for that; `except Exception` around ordinary code isn't, and what it swallows is still broken.
+FAILURES = {"ImportError", "ModuleNotFoundError", "AttributeError", "TypeError"}
+ANY = "*"  # a handler of every exception, around a body that only imports and names things
+_VERSION_NAMES = {"__version__", "__version_info__", "version", "version_info", "VERSION"}
+_PARSERS = {
+    "Version",
+    "parse",
+    "LooseVersion",
+    "StrictVersion",
+    "tuple",
+    "int",
+    "float",
+    "str",
+    "bool",
+    "map",
+    "any",
+    "all",
+}
+_LOOKS_INSIDE = {"hasattr", "getattr", "dir", "vars", "signature", "getfullargspec", "find_spec"}
+_ABOUT_VERSION = re.compile(r"(?<!api_)version|(?:^|_)(?:v|gt|ge|gte|lt|le|lte|eq)?\d+(?=_|$)")
+
+
+@dataclass(frozen=True)
+class _Ref:
+    """A package path a local name stands for, and the guards it was bound under."""
+
+    path: str
+    guards: tuple[Guard, ...] = ()
+
+
+_Names = dict[str, tuple[_Ref, ...]]
+
+
+def _either(a: _Names, b: _Names) -> _Names:
+    """What each name may stand for after two ways through the code."""
+    return {k: tuple(dict.fromkeys((*a.get(k, ()), *b.get(k, ())))) for k in {**a, **b}}
+
+
+def _name_of(node: ast.expr | None) -> str:
+    return node.id if isinstance(node, ast.Name) else node.attr if isinstance(node, ast.Attribute) else ""
+
+
+def _leaves(body: list[ast.stmt]) -> bool:
+    return bool(body) and isinstance(body[-1], ast.Return | ast.Continue | ast.Break)
+
+
+def _gives_up(body: list[ast.stmt] | ast.expr) -> bool:
+    """Whether a handler (or a branch) ends by raising or exiting: a failure it caught still stops the program."""
+    last = body[-1] if isinstance(body, list) and body else None
+    call = last.value if isinstance(last, ast.Expr) else None
+    return isinstance(last, ast.Raise) or (
+        isinstance(call, ast.Call) and _name_of(call.func) in {"exit", "_exit", "quit", "abort"}
+    )
+
+
+def _only_names(body: list[ast.stmt]) -> bool:
+    """Whether a `try` body only imports and names things, so any exception it catches is about those names."""
+    return all(
+        isinstance(s, ast.Import | ast.ImportFrom | ast.Pass)
+        or (isinstance(s, ast.Assign) and not any(isinstance(n, ast.Call) for n in ast.walk(s.value)))
+        for s in body
+    )
+
+
+def _catches(kind: ast.expr | None, body: list[ast.stmt]) -> set[str]:
+    kinds = kind.elts if isinstance(kind, ast.Tuple) else [kind]
+    names = {"BaseException" if k is None else _name_of(k) for k in kinds}
+    if names & {"Exception", "BaseException"} and _only_names(body):
+        return {ANY}
+    return names & FAILURES
+
+
+def _given(body: list[ast.stmt]) -> set[str]:
+    """The names a handler gives another meaning: an import, a definition, or anything but a constant."""
+    out: set[str] = set()
+    for node in (n for s in body for n in ast.walk(s)):
+        if isinstance(node, ast.Import | ast.ImportFrom):
+            out |= {a.asname or a.name for a in node.names}
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            out.add(node.name)
+        elif isinstance(node, ast.Assign) and not isinstance(node.value, ast.Constant):
+            out |= {t.id for t in node.targets if isinstance(t, ast.Name)}
+    return out
+
+
+def _constants(body: Iterable[ast.stmt]) -> set[str]:
+    return {
+        t.id
+        for s in body
+        if isinstance(s, ast.Assign) and isinstance(s.value, ast.Constant)
+        for t in s.targets
+        if isinstance(t, ast.Name)
+    }
+
+
 class _Reader(ast.NodeVisitor):
-    def __init__(self, roots: tuple[str, ...]) -> None:
+    def __init__(self, roots: tuple[str, ...], package: str | None = None) -> None:
         self.roots = roots
-        self.bound: dict[str, str] = {}  # local name -> the package path it names
-        self.built: dict[str, str] = {}  # local name -> the package path called to build it
+        self.known_as = {_plain(n) for n in (*roots, package or roots[0])}
+        self.bound: _Names = {}  # local name -> the package paths it may name
+        self.built: _Names = {}  # local name -> the package paths that may have been called to build it
+        self.flags: dict[str, Guard] = {}  # local name -> what a test of it asks
+        self.guards: tuple[Guard, ...] = ()
+        self.attempts: tuple[Attempt, ...] = ()
+        self.in_function = False
         self.uses = Uses()
 
-    def _use(self, key: Key, node: ast.stmt | ast.expr) -> None:
-        self.uses.sites.append(
-            Site(key, node.lineno, self._call(node) if isinstance(node, ast.Call) else None)
-        )
+    # ------------------------------------------------------------------------------------------- recording uses
+    def _use(self, key: Key, node: ast.stmt | ast.expr, how, bound: tuple[Guard, ...] = ()) -> None:
+        call = self._call(node) if isinstance(node, ast.Call) else None
+        elsewhere = tuple(g for g in bound if g not in self.guards)
+        site = Site(key, node.lineno, call, how, self.guards, elsewhere, self.in_function)
+        self.uses.sites.append(site)
+        for attempt in self.attempts:
+            attempt.sites.append(site)
 
     @staticmethod
     def _call(node: ast.Call) -> Call:
@@ -97,16 +242,16 @@ class _Reader(ast.NodeVisitor):
         kwargs = tuple(k.arg for k in node.keywords if k.arg is not None)
         return Call(None if spread else len(node.args), kwargs)
 
+    def _ref(self, path: str, guards: tuple[Guard, ...] = ()) -> _Ref:
+        return _Ref(path, tuple(dict.fromkeys((*guards, *self.guards))))
+
     def visit_Import(self, node: ast.Import) -> None:
         for a in node.names:
             if not _within(a.name, self.roots):
                 continue
-            self._use(a.name, node)
-            if a.asname:
-                self.bound[a.asname] = a.name
-            else:
-                top = a.name.split(".")[0]
-                self.bound[top] = top
+            self._use(a.name, node, "module")
+            path = a.name if a.asname else a.name.split(".")[0]
+            self.bound[a.asname or path] = (self._ref(path),)
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
         if node.level or not node.module:
@@ -114,7 +259,7 @@ class _Reader(ast.NodeVisitor):
         if _within(node.module, self.roots):
             # The module itself is a use too: `from langchain.llms import OpenAI` fails when `langchain.llms` is gone,
             # and that is the line to fix (DT-CORE-69).
-            self._use(node.module, node)
+            self._use(node.module, node, "module")
         for a in node.names:
             if a.name == "*":
                 continue
@@ -122,63 +267,56 @@ class _Reader(ast.NodeVisitor):
             # `from google import genai` imports the package `google.genai` from a namespace it doesn't own.
             if not _within(path, self.roots):
                 continue
-            self._use(path, node)
-            self.bound[a.asname or a.name] = path
+            self._use(path, node, "import")
+            self.bound[a.asname or a.name] = (self._ref(path),)
 
-    def _path(self, node: ast.expr) -> str | None:
-        """The path an expression names: a bound name, or an attribute chain off one, while it stays toward the
+    def _paths(self, node: ast.expr) -> tuple[_Ref, ...]:
+        """The paths an expression may name: a bound name, or an attribute chain off one, while it stays toward the
         package (`google`, `google.genai.Client`; not `google.auth`)."""
         if isinstance(node, ast.Name):
-            return self.bound.get(node.id)
+            return self.bound.get(node.id, ())
         if isinstance(node, ast.Attribute):
-            base = self._path(node.value)
-            path = f"{base}.{node.attr}" if base else None
-            return path if path and _toward(path, self.roots) else None
-        return None
+            refs = (_Ref(f"{r.path}.{node.attr}", r.guards) for r in self._paths(node.value))
+            return tuple(r for r in refs if _toward(r.path, self.roots))
+        return ()
 
-    def _own(self, node: ast.expr) -> str | None:
-        """The package path an expression names; None for a namespace it shares (`google` alone)."""
-        path = self._path(node)
-        return path if path and _within(path, self.roots) else None
+    def _own(self, node: ast.expr) -> tuple[_Ref, ...]:
+        """The package paths an expression may name; none for a namespace it shares (`google` alone)."""
+        return tuple(r for r in self._paths(node) if _within(r.path, self.roots))
 
-    def _built_by(self, node: ast.expr) -> str | None:
-        """The package path called to build the object an expression names: `client` or `httpx.Client()`."""
+    def _built_by(self, node: ast.expr) -> tuple[_Ref, ...]:
+        """The package paths called to build the object an expression names: `client` or `httpx.Client()`."""
         if isinstance(node, ast.Name):
-            return self.built.get(node.id)
+            return self.built.get(node.id, ())
         if isinstance(node, ast.Call):
             return self._own(node.func)
-        return None
+        return ()
 
     def visit_Assign(self, node: ast.Assign) -> None:
         self.generic_visit(node)
-        built = self._own(node.value.func) if isinstance(node.value, ast.Call) else None
+        built = self._own(node.value.func) if isinstance(node.value, ast.Call) else ()
+        named = self._paths(node.value)
+        asked = self._asks(node.value)
         for target in node.targets:
             if isinstance(target, ast.Name):
                 self.bound.pop(target.id, None)
                 self.built.pop(target.id, None)
+                self.flags.pop(target.id, None)
                 if built:
-                    self.built[target.id] = built
-                elif (path := self._path(node.value)) is not None:
-                    self.bound[target.id] = path  # an alias: `Client = httpx.Client`
-
-    def visit_With(self, node: ast.With) -> None:
-        for item in node.items:
-            if (
-                isinstance(item.optional_vars, ast.Name)
-                and isinstance(item.context_expr, ast.Call)
-                and (built := self._own(item.context_expr.func)) is not None
-            ):
-                self.built[item.optional_vars.id] = built
-        self.generic_visit(node)
-
-    visit_AsyncWith = visit_With
+                    self.built[target.id] = tuple(self._ref(r.path, r.guards) for r in built)
+                elif named:  # an alias: `Client = httpx.Client`
+                    self.bound[target.id] = tuple(self._ref(r.path, r.guards) for r in named)
+                if asked is not None:
+                    self.flags[target.id] = asked  # `PYDANTIC_V2 = pydantic.VERSION.startswith("2.")`
 
     def visit_Call(self, node: ast.Call) -> None:
         func = node.func
-        if (path := self._own(func)) is not None:
-            self._use(path, node)  # the name called is part of the call, not another use
+        if refs := self._own(func):
+            for r in refs:  # the name called is part of the call, not another use
+                self._use(r.path, node, "attribute" if isinstance(func, ast.Attribute) else "name", r.guards)
         elif isinstance(func, ast.Attribute) and (built := self._built_by(func.value)):
-            self._use((built, func.attr), node)
+            for r in built:
+                self._use((r.path, func.attr), node, "attribute", r.guards)
             self.visit(func.value)
         else:
             self.visit(func)
@@ -187,24 +325,257 @@ class _Reader(ast.NodeVisitor):
 
     def visit_Attribute(self, node: ast.Attribute) -> None:
         if isinstance(node.ctx, ast.Load):
-            path = self._own(node)
-            if path is not None:
-                self._use(path, node)
+            if refs := self._own(node):
+                for r in refs:
+                    self._use(r.path, node, "attribute", r.guards)
                 return  # its parts are part of the path
-            if built := self._built_by(node.value):
-                self._use((built, node.attr), node)
+            for r in self._built_by(node.value):
+                self._use((r.path, node.attr), node, "attribute", r.guards)
         self.generic_visit(node)
 
+    # ------------------------------------------------------------------------------------------ what guards a use
+    @contextmanager
+    def _under(self, *guards: Guard | None) -> Iterator[None]:
+        before = self.guards
+        self.guards = (*before, *(g for g in guards if g is not None))
+        yield
+        self.guards = before
 
-def uses_in(code: str, roots: tuple[str, ...], limit: int | None = MAX_CODE_CHARS) -> Uses | None:
-    """What `code` uses from the package whose import names are `roots`; None when it doesn't parse, or nests deeper
-    than Python lets the reader follow (a few hundred terms of `'a' + 'a' + ...`, DT-CORE-80). `limit` caps the
-    characters read (None: all of it, for a project's own files). A leading byte-order mark is no code (DT-CORE-81)."""
+    def _names(self) -> tuple[_Names, _Names]:
+        return dict(self.bound), dict(self.built)
+
+    def _join(self, *ways: tuple[_Names, _Names]) -> None:
+        """Go on with what each name may stand for after any of these ways through the code."""
+        self.bound, self.built = ways[0]
+        for bound, built in ways[1:]:
+            self.bound, self.built = _either(self.bound, bound), _either(self.built, built)
+
+    def _block(self, body: list[ast.stmt]) -> None:
+        """Statements in order. After `if <a test of the version>: return ...`, the rest runs under that test too."""
+        before = self.guards
+        for node in body:
+            self.visit(node)
+            leaves = isinstance(node, ast.If) and _leaves(node.body) != _leaves(node.orelse)
+            if leaves and (guard := self._asks(node.test)) is not None:
+                self.guards = (*self.guards, guard)
+        self.guards = before
+
+    def generic_visit(self, node: ast.AST) -> None:
+        for name, value in ast.iter_fields(node):
+            if isinstance(value, ast.AST):
+                self.visit(value)
+            elif isinstance(value, list):
+                if name in ("body", "orelse"):
+                    self._block(value)
+                else:
+                    for item in value:
+                        if isinstance(item, ast.AST):
+                            self.visit(item)
+
+    def _attempt(self, body: list[ast.stmt], handled: set[str]) -> Attempt:
+        attempt, outer = Attempt(), self.attempts
+        self.attempts = (*outer, attempt)
+        with self._under(Guard("caught", attempt, frozenset(handled))):
+            self._block(body)
+        self.attempts = outer
+        return attempt
+
+    def visit_Try(self, node: ast.Try) -> None:
+        handlers: list[tuple[ast.ExceptHandler, set[str]]] = []
+        named: set[str] = set()
+        for h in node.handlers:  # the first handler that names an exception takes it
+            handlers.append((h, _catches(h.type, node.body) - named))
+            named |= handlers[-1][1]
+        handled = {name for h, names in handlers if not _gives_up(h.body) for name in names}
+        start = self._names()
+        attempt = self._attempt(node.body, handled)
+        after = self._names()
+        bound_here = {
+            k for old, new in zip(start, after, strict=True) for k, refs in new.items() if old.get(k) != refs
+        }
+        ways = []
+        for h, names in handlers:
+            self.bound, self.built = dict(after[0]), dict(after[1])
+            if h.type is not None:
+                self.visit(h.type)
+            uses = len(self.uses.sites)
+            with self._under(Guard("fallback", attempt, frozenset(names)) if names else None):
+                self._block(h.body)
+            if not _gives_up(h.body) and not _leaves(h.body):
+                ways.append(self._names())
+            if names:
+                attempt.replaced |= len(self.uses.sites) > uses or bool(_given(h.body) & bound_here)
+                for flag in _constants(h.body) & _constants([*node.body, *node.orelse]):
+                    self.flags[flag] = Guard("flag", attempt, frozenset(names))
+        self.bound, self.built = after
+        self._block(node.orelse)
+        self._join(self._names(), *ways)  # the names the body bound stay, whatever a handler does with them
+        self._block(node.finalbody)
+
+    visit_TryStar = visit_Try
+
+    def visit_With(self, node: ast.With) -> None:
+        suppressed: set[str] = set()
+        for item in node.items:
+            call = item.context_expr
+            if isinstance(call, ast.Call):
+                if isinstance(item.optional_vars, ast.Name) and (built := self._own(call.func)):
+                    self.built[item.optional_vars.id] = tuple(self._ref(r.path, r.guards) for r in built)
+                if _name_of(call.func) == "suppress":
+                    suppressed |= {name for a in call.args for name in _catches(a, node.body)}
+            self.visit(item)
+        if suppressed:
+            self._attempt(node.body, suppressed)
+        else:
+            self._block(node.body)
+
+    visit_AsyncWith = visit_With
+
+    def visit_If(self, node: ast.If) -> None:
+        self.visit(node.test)
+        then, other = self._branches(node)
+        if then is None and other is None:
+            self._block(node.body)
+            self._block(node.orelse)
+            return
+        start = self._names()
+        with self._under(then):
+            self._block(node.body)
+        ways = [] if _leaves(node.body) else [self._names()]
+        self.bound, self.built = start
+        with self._under(other):
+            self._block(node.orelse)
+        if not _leaves(node.orelse) or not ways:
+            ways.append(self._names())
+        self._join(*ways)
+
+    def visit_IfExp(self, node: ast.IfExp) -> None:
+        self.visit(node.test)
+        for branch, guard in zip((node.body, node.orelse), self._branches(node), strict=True):
+            with self._under(guard):
+                self.visit(branch)
+
+    def visit_FunctionDef(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
+        """A function's body runs when it is called, so a `try` around its definition catches nothing in it. A
+        decorator that asks for the version (`skipif(np.__version__ >= "2")`) guards all of it."""
+        for decorator in node.decorator_list:
+            self.visit(decorator)
+        self.visit(node.args)
+        if node.returns is not None:
+            self.visit(node.returns)
+        skipped = next((g for d in node.decorator_list if (g := self._skips(d)) is not None), None)
+        with self._later(), self._under(skipped):
+            self._block(node.body)
+
+    visit_AsyncFunctionDef = visit_FunctionDef
+
+    def visit_Lambda(self, node: ast.Lambda) -> None:
+        self.visit(node.args)
+        with self._later():
+            self.visit(node.body)
+
+    @contextmanager
+    def _later(self) -> Iterator[None]:
+        """Code that runs outside the `try` it is written in."""
+        before = self.guards, self.attempts, self.in_function
+        self.guards, self.attempts = tuple(g for g in self.guards if g.kind != "caught"), ()
+        self.in_function = True
+        yield
+        self.guards, self.attempts, self.in_function = before
+
+    def visit_ClassDef(self, node: ast.ClassDef) -> None:
+        skipped = next((g for d in node.decorator_list if (g := self._skips(d)) is not None), None)
+        with self._under(skipped):
+            self.generic_visit(node)
+
+    def _skips(self, decorator: ast.expr) -> Guard | None:
+        if isinstance(decorator, ast.Call) and "skip" in _name_of(decorator.func).lower():
+            return next((g for a in decorator.args if (g := self._asks(a)) is not None), None)
+        return None
+
+    def _branches(self, node: ast.If | ast.IfExp) -> tuple[Guard | None, Guard | None]:
+        """What guards each side of an `if`."""
+        test, positive = node.test, True
+        while isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+            test, positive = test.operand, not positive
+        if _name_of(test) == "TYPE_CHECKING":
+            return (Guard("types"), None) if positive else (None, Guard("types"))
+        guard = self._asks(test)
+        # `if version < X: raise ...`, `else:`: a minimum version, so the other side is what runs.
+        return None if _gives_up(node.orelse) else guard, None if _gives_up(node.body) else guard
+
+    def _asks(self, test: ast.expr) -> Guard | None:
+        """The guard a test gives when it asks which version of the package is installed, or what that version has
+        (`hasattr(np, "float_")`, `if OldName is None`); None for any other test, Python's version included."""
+        parts: list[ast.expr | None] = []
+        if isinstance(test, ast.Name | ast.Attribute):
+            if isinstance(test, ast.Name) and test.id in self.flags:
+                return self.flags[test.id]
+            refs = self._own(test)
+            if any(r.path.rpartition(".")[2] in _VERSION_NAMES for r in refs) or self._told(_name_of(test)):
+                return Guard("condition")
+            for g in (g for r in refs if isinstance(test, ast.Name) for g in r.guards):
+                if (
+                    g.kind == "caught"
+                ):  # `Old` after `try: from httpx import Old`, `except ImportError: Old = None`
+                    return Guard("flag", g.attempt, g.catches)
+            parts = [test.value] if isinstance(test, ast.Attribute) and not refs else []
+        elif isinstance(test, ast.Compare):
+            parts = [test.left, *test.comparators]
+        elif isinstance(test, ast.BoolOp):
+            parts = [*test.values]
+        elif isinstance(test, ast.UnaryOp):
+            parts = [test.operand]
+        elif isinstance(test, ast.Subscript):
+            parts = [test.value]
+        elif isinstance(test, ast.Tuple | ast.List):
+            parts = [*test.elts]
+        elif isinstance(test, ast.GeneratorExp | ast.ListComp):
+            parts = [g.iter for g in test.generators]
+        elif isinstance(test, ast.Call):
+            name = _name_of(test.func)
+            named = any(
+                isinstance(a, ast.Constant) and _plain(str(a.value)) in self.known_as for a in test.args
+            )
+            looked = test.args[0] if test.args and name in _LOOKS_INSIDE else None
+            if ("version" in name.lower() or name in {"distribution", "find_spec"}) and named:
+                return Guard("condition")
+            if looked is not None and (self._own(looked) or self._built_by(looked)):
+                return Guard("condition")
+            parts = [test.func.value] if isinstance(test.func, ast.Attribute) else []
+            if name in _PARSERS or "version" in name.lower():
+                parts += test.args
+        return next((g for p in parts if p is not None and (g := self._asks(p)) is not None), None)
+
+    def _told(self, name: str) -> bool:
+        """Whether a name says it is about the package's version: `PYDANTIC_V2`, `np_version`, `SKLEARN_LT_1_2`."""
+        words = name.lower().strip("_")
+        aliases = {k.lower() for k, refs in self.bound.items() if any(r.path in self.roots for r in refs)}
+        for known in sorted(aliases | {k.replace("-", "_") for k in self.known_as}, key=len, reverse=True):
+            if m := re.search(rf"(?:^|_){re.escape(known)}(?=_|\d|v\d|$)", words):
+                rest = words[: m.start()] + "_" + words[m.end() :]
+                return _ABOUT_VERSION.search(rest) is not None
+        return False
+
+
+def _plain(name: str) -> str:
+    """A package name as it is compared: `scikit_learn>=1.2` is `scikit-learn`."""
+    return re.split(r"[^\w.-]", name.strip())[0].lower().replace("_", "-")
+
+
+def uses_in(
+    code: str, roots: tuple[str, ...], limit: int | None = MAX_CODE_CHARS, package: str | None = None
+) -> Uses | None:
+    """What `code` uses from the package whose import names are `roots` (`package`: its name on PyPI, which a version
+    check may ask for); None when it doesn't parse, or nests deeper than Python lets the reader follow (a few hundred
+    terms of `'a' + 'a' + ...`, DT-CORE-80). `limit` caps the characters read (None: all of it, for a project's own
+    files). A leading byte-order mark is no code (DT-CORE-81)."""
     code = code.removeprefix("\ufeff")
     try:
         tree = ast.parse(code if limit is None else code[:limit])
-        reader = _Reader(roots)
-        reader.visit(tree)
+        reader = _Reader(roots, package)
+        if any(root.partition(".")[0] in code for root in roots):  # else nothing in it can use the package
+            reader.visit(tree)
     except (SyntaxError, ValueError, RecursionError):
         return None
     return reader.uses

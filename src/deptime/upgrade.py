@@ -111,12 +111,12 @@ def read_code(root: Path, files: Iterable[str]) -> dict[str, str]:
     return code
 
 
-def uses_in(text: str, roots: tuple[str, ...]) -> snippet.Uses | None:
+def uses_in(text: str, roots: tuple[str, ...], package: str | None = None) -> snippet.Uses | None:
     """A project file's uses, read whole; the warnings Python prints about other people's code (an invalid escape
     sequence) stay quiet."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        return snippet.uses_in(text, roots, limit=None)
+        return snippet.uses_in(text, roots, limit=None, package=package)
 
 
 def own_modules(files: Iterable[str]) -> set[str]:
@@ -301,7 +301,7 @@ def check_upgrade(
             continue
         read = _Read()
         for rel, text in code.items():
-            found = uses_in(text, roots)
+            found = uses_in(text, roots, spec.name)
             if found is None:
                 unreadable.add(rel)
                 continue
@@ -376,6 +376,90 @@ def _flagged(asked: list[_Asked]) -> list[_Flagged]:
     return list(out.values())
 
 
+# How the code around a use deals with its failure, as the report says it (DT-CORE-99).
+_DEALT_WITH = {
+    "caught": "The code around it catches that and goes on without it.",
+    "replaced": "The code around it catches that and uses something else.",
+    "fallback": "It runs only when the `try` before it fails, which DepTime doesn't see happen at this version.",
+    "condition": "It runs only after a check of the version, or of what the package has.",
+    "types": "Only type checkers read it; it never runs.",
+}
+
+
+class _Handled:
+    """Whether the code around a use deals with its failure itself (DT-CORE-99), from what each version says."""
+
+    def __init__(self, asked: Iterable[_Asked]) -> None:
+        self.by_site = {id(site): a for a in asked for _, site in a.sites}
+        self.missing = {a.at_to.path for a in self.by_site.values() if a.at_to.status == "missing"}
+        self.stops: dict[tuple[int, frozenset[str], bool], int | None] = {}
+
+    def why(self, site: snippet.Site) -> str | None:
+        """What deals with this use's failure at the new version (a key of `_DEALT_WITH`), or None when nothing does."""
+        return self._by(site, site.guards, site.bound)
+
+    def _by(
+        self, site: snippet.Site, guards: tuple[snippet.Guard, ...], bound: tuple[snippet.Guard, ...] = ()
+    ) -> str | None:
+        for g in (*guards, *bound):
+            if g.kind in ("types", "condition"):
+                return g.kind
+            assert g.attempt is not None
+            stop = self._stops_at(g)
+            if g.kind == "flag":  # it is set by whether the body fails, at either version
+                if stop is not None or self._stops_at(g, before=True) is not None:
+                    return "condition"
+            elif g.kind == "fallback":
+                if stop is None:
+                    return "fallback"
+            elif stop is not None and g in guards:
+                if site in g.attempt.sites[stop:]:  # what the handler catches, or a line after it
+                    return "replaced" if g.attempt.replaced else "caught"
+            elif stop is not None and (g.attempt.replaced or site.in_function):
+                # The name is what the handler made of it; when it made nothing, only a function that isn't called
+                # is safe.
+                return "replaced" if g.attempt.replaced else "caught"
+        return None
+
+    def _stops_at(self, guard: snippet.Guard, before: bool = False) -> int | None:
+        """The first use in the body of `guard`'s `try` that raises what its handler catches at the new version (or
+        the old one, `before`), where the handler takes over. None when none does."""
+        assert guard.attempt is not None
+        key = (id(guard.attempt), guard.catches, before)
+        if key not in self.stops:
+            self.stops[key] = None  # while it is being worked out
+            sites = guard.attempt.sites
+            self.stops[key] = next((i for i, s in enumerate(sites) if self._raises(s, guard, before)), None)
+        return self.stops[key]
+
+    def _raises(self, site: snippet.Site, guard: snippet.Guard, before: bool) -> bool:
+        """Whether a use in the body raises what `guard` catches, and nothing further in deals with it first."""
+        asked = self.by_site.get(id(site))
+        check = (asked.at_from if before else asked.at_to) if asked else None
+        if asked is None or check is None:
+            return False
+        kinds = [kind for kind, _ in _flags(check, asked.call is not None)]
+        if not any(self._caught_by(site, kind, check) & guard.catches for kind in kinds):
+            return False
+        depth = next(
+            i for i, g in enumerate(site.guards) if g.kind == "caught" and g.attempt is guard.attempt
+        )
+        return self._by(site, site.guards[depth + 1 :]) is None
+
+    def _caught_by(self, site: snippet.Site, kind: str, check: SymbolCheck) -> set[str]:
+        """The exceptions a handler can name to catch this failure."""
+        if kind == "missing":
+            if site.how == "attribute":
+                return {"AttributeError", snippet.ANY}
+            if site.how == "name":
+                return set()  # its import failed, not this line
+            gone = site.how == "module" or check.path.rpartition(".")[0] in self.missing
+            return {"ImportError", snippet.ANY} | ({"ModuleNotFoundError"} if gone else set())
+        if kind == "raises":
+            return {(check.raises or "").partition(":")[0], snippet.ANY}
+        return {"TypeError", snippet.ANY}
+
+
 def _ask(
     dt, spec, change: DependencyChange, read: _Read
 ) -> tuple[CheckSymbolsResult, dict[str, list[_Asked]]]:
@@ -431,6 +515,7 @@ def _check_package(
         upgrade.note = " ".join(n for n in (upgrade.note, extra) if n)
     row, exact = dt.store.resolve_version(name, to)
     hidden = 0
+    handled = _Handled(a for asked in paths.values() for a in asked)
 
     def suppressed(symbol: str, issue: str) -> bool:
         return any(s.matches(pkg, symbol, issue) for s in dt.suppressions for pkg in {name, change.package})
@@ -459,6 +544,23 @@ def _check_package(
             if suppressed(finding.symbol if finding else r.path, finding.issue if finding else f.kind):
                 hidden += 1
                 continue
+            broken: list[tuple[str, snippet.Site]] = []
+            guarded: dict[str, list[tuple[str, snippet.Site]]] = {}
+            for rel, site in f.sites:
+                why = handled.why(site)
+                (broken if why is None else guarded.setdefault(why, [])).append((rel, site))
+            for why, sites in guarded.items():
+                upgrade.notices.append(
+                    UpgradeNotice(
+                        path=r.path,
+                        status="caught" if why == "caught" else "guarded",
+                        kwarg=f.kwarg,
+                        detail=f"{explanation} {_DEALT_WITH[why]}",
+                        locations=_locations(sites),
+                    )
+                )
+            if not broken:
+                continue
             upgrade.breaks.append(
                 UpgradeBreak(
                     path=r.path,
@@ -466,7 +568,7 @@ def _check_package(
                     kwarg=f.kwarg,
                     missing_args=f.check.missing_args if f.kind == "missing_args" else [],
                     explanation=explanation,
-                    locations=_locations(f.sites),
+                    locations=_locations(broken),
                     finding=finding,
                     internal=r.internal,
                 )
@@ -686,26 +788,41 @@ def _handoff(result: UpgradeCheckResult) -> list[str]:
             seen = dict.fromkeys(f"{_plain(loc.file)}:{loc.line}" for loc in locs)  # a line once, in order
             where = ", ".join(seen) or "(no line recorded)"
             items.append(f"- {where}: {step}")
+
     # DT-GTM-08: an `unknown` is a use DepTime can't rule out, not one it cleared (DT-QA-05 lost 4 sessions on it)
-    unsure = [
-        f"- {', '.join(f'{_plain(loc.file)}:{loc.line}' for loc in x.locations) or '(no line recorded)'}: "
-        f"{_plain(_use(x))} in {p.change.package} {_plain(p.resolved_version or p.change.to_version or '')}"
-        for p in result.checked
-        for x in p.notices
-        if x.status == "unknown"
-    ]
-    if not items and not unsure:
+    def listed(status: str) -> list[str]:
+        return [
+            f"- {', '.join(f'{_plain(loc.file)}:{loc.line}' for loc in x.locations) or '(no line recorded)'}: "
+            f"{_plain(_use(x))} in {p.change.package} {_plain(p.resolved_version or p.change.to_version or '')}"
+            for p in result.checked
+            for x in p.notices
+            if x.status == status
+        ]
+
+    unsure, caught = listed("unknown"), listed("caught")
+    if not items and not unsure and not caught:
         return []
     more = "- and {} more: run `deptime check-upgrade --format json` for all"
     shown = items[:MAX_HANDOFF_LINES]
     if len(items) > len(shown):
         shown.append(more.format(len(items) - len(shown)))
-    room = max(MAX_HANDOFF_LINES - len(shown), 10)
-    tail = unsure[:room] + ([more.format(len(unsure) - room)] if len(unsure) > room else [])
-    if tail:
-        tail.insert(
-            0, "DepTime can't tell whether these uses still work at the new version: check each one yourself."
-        )
+    tail: list[str] = []
+    for title, found in (
+        (
+            "These uses fail at the new version too, but the code catches that and goes on without them, so the check"
+            " doesn't count them: fix each one whose feature the project still needs.",
+            caught,
+        ),
+        (
+            "DepTime can't tell whether these uses still work at the new version: check each one yourself.",
+            unsure,
+        ),
+    ):
+        room = max(MAX_HANDOFF_LINES - len(shown) - len(tail), 10)
+        if found:
+            tail += [title, *found[:room]]
+        if len(found) > room:
+            tail.append(more.format(len(found) - room))
     return [
         "<details><summary>For a coding agent</summary>",
         "",
@@ -740,6 +857,10 @@ def _handoff(result: UpgradeCheckResult) -> list[str]:
     ]
 
 
+def _caught(result: UpgradeCheckResult) -> list[UpgradeNotice]:
+    return [x for p in result.checked for x in p.notices if x.status == "caught"]
+
+
 def _update(c: DependencyChange) -> str:
     return _md(f"{c.package} {c.from_version} → {c.to_version}")
 
@@ -757,6 +878,12 @@ def _headline(result: UpgradeCheckResult) -> list[str]:
         lines += [f"**{n} break{'' if n == 1 else 's'} found** in this project's code: {checked}.", ""]
     elif result.checked:
         lines += [f"**No breaks found** in this project's code: {checked}.", ""]
+    if caught := len({(loc.file, loc.line) for x in _caught(result) for loc in x.locations}):
+        lines += [
+            f"{caught} use{' stops' if caught == 1 else 's stop'} working at the new version where the code catches the"
+            " failure and goes on without it, so look at what you lose (listed below).",
+            "",
+        ]
     for c in result.not_indexed:
         lines += [f"**Not checked:** {_update(c)}. {_md(c.note)}", ""]
     if result.pins_unread:
@@ -813,11 +940,23 @@ def to_markdown(result: UpgradeCheckResult) -> str:
                     lines.append(f"  - Missing with it: {shown}.")
             lines.append("")
         groups = [
+            (
+                "caught",
+                "Stops working, but the code catches the failure and goes on without it, so the check passes",
+                lambda x: True,
+                True,
+            ),
             ("deprecated", "Deprecated at the new version", lambda x: x.new, True),
             ("deprecated", "Already deprecated at the old version", lambda x: not x.new, False),
             (
                 "failing_before",
                 "Flagged at the old version too, so not caused by this update",
+                lambda x: True,
+                False,
+            ),
+            (
+                "guarded",
+                "In code that handles both versions itself, so not breaks",
                 lambda x: True,
                 False,
             ),
@@ -882,7 +1021,7 @@ def _annotation(level: str, loc: UseLocation | None, prefix: str, title: str, me
 
 def to_annotations(result: UpgradeCheckResult, prefix: str = "") -> str:
     """GitHub Actions workflow commands (DT-GTM-06): an error on each line a break reaches, a warning on each line a
-    newly deprecated name is used. `prefix` is the project's directory relative to the repository's root."""
+    newly deprecated name is used or a caught failure is. `prefix` is the project's directory relative to the repository's root."""
     lines = [
         _annotation(
             "warning",
@@ -907,8 +1046,12 @@ def to_annotations(result: UpgradeCheckResult, prefix: str = "") -> str:
             message = _break_line(b, at, quote=False).removeprefix("- ").split(" At `", 1)[0].replace("`", "")
             lines += [_annotation("error", loc, prefix, title, message) for loc in b.locations]
         for x in p.notices:
-            if x.status == "deprecated" and x.new:
-                title = f"DepTime: {x.path} is deprecated in {c.package} {c.to_version}"
+            if x.status == "caught" or (x.status == "deprecated" and x.new):
+                title = (
+                    f"DepTime: {_use(x)} stops working in {c.package} {c.to_version}"
+                    if x.status == "caught"
+                    else f"DepTime: {x.path} is deprecated in {c.package} {c.to_version}"
+                )
                 lines += [
                     _annotation("warning", loc, prefix, title, untrusted_text(x.detail) or "")
                     for loc in x.locations

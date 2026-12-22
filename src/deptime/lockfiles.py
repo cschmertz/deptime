@@ -101,7 +101,7 @@ def _nfc(path: str) -> str:
     return unicodedata.normalize("NFC", path)
 
 
-def _decode(raw: bytes) -> str:
+def decode(raw: bytes) -> str:
     """A file's text, without the byte-order mark some Windows editors write (DT-CORE-81): it would make a requirements
     file's first line an invalid requirement. Windows PowerShell's `>` writes UTF-16."""
     encoding = "utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
@@ -161,7 +161,7 @@ class Tree:
             if len(head) != 3:  # `<blob> missing`
                 raise OSError(f"{rel}: git has no such object")
             at = end + 1 + int(head[2])
-            self._texts[rel] = _decode(out[end + 1 : at])
+            self._texts[rel] = decode(out[end + 1 : at])
             at += 1
 
     def read(self, rel: str) -> str | None:
@@ -171,7 +171,7 @@ class Tree:
         elif rel not in self._texts:
             path = self.root / self._list().get(_nfc(rel), rel)
             if path.is_file():
-                self._texts[rel] = _decode(path.read_bytes())
+                self._texts[rel] = decode(path.read_bytes())
         return self._texts.get(rel)
 
 

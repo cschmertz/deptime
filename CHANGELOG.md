@@ -61,6 +61,14 @@ are data: they can grow in any release.)
 
 ## [Unreleased]
 
+### Fixed
+- On Windows, a report or an answer sent to a pipe or a file is UTF-8. With Python 3.12 to 3.14 it took the system's code
+  page, which has no `→`, so `check-upgrade` stopped with exit 2 and no report whenever a version changed (DT-CORE-104).
+- `explain` reads a traceback and `pip freeze` output as UTF-8, or as the UTF-16 that Windows PowerShell's `>` writes. On
+  Windows a traceback holding a character such as ❌ could stop it (DT-CORE-104).
+- On Windows, the Claude Code plugin's hint appears for output that holds such a character; it stayed silent
+  (DT-CORE-104).
+
 ## [1.5.0] - 2026-12-22
 
 Names a release has but the index can't see are no longer reported as gone or as never having existed. An event's

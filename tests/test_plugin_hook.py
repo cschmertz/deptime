@@ -62,6 +62,21 @@ def test_suggests_on_python_313_did_you_mean_suffix(tmp_path):
     assert "explain_error" in out["hookSpecificOutput"]["additionalContext"]
 
 
+@pytest.mark.parametrize("env", [{}, {"PYTHONIOENCODING": "cp1252"}], ids=["system", "cp1252"])
+def test_output_outside_the_system_code_page_is_read(env):
+    # Claude Code sends UTF-8. On Windows, Python 3.12 to 3.14 read a pipe in the system's code page, which has no U+274C.
+    payload = _payload("\u274c failed\nImportError: cannot import name 'Foo' from 'httpx'\n")
+    keep = {k: v for k, v in os.environ.items() if k not in ("PYTHONIOENCODING", "PYTHONUTF8")}
+    out = subprocess.run(
+        [sys.executable, str(SCRIPT)],
+        input=json.dumps(payload, ensure_ascii=False).encode(),
+        capture_output=True,
+        env=keep | env,
+        check=True,
+    )
+    assert b"explain_error" in out.stdout
+
+
 @pytest.mark.parametrize("event", ["PostToolUse", "PostToolUseFailure"])
 @pytest.mark.parametrize("has_python", [True, False])
 def test_registered_hook_dispatch(tmp_path, event, has_python):

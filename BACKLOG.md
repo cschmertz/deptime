@@ -119,6 +119,8 @@ In order. The first line of each phase is what it delivers.
 - [x] **DT-CORE-102** (2026-12-22): names the index can't see read `unknown`, not `missing`, in every tool, from a list
   in coverage.toml: `instructor.from_anthropic`, `pydantic.JsonValue`, langgraph's companion packages.
 - [x] **DT-CORE-103** (2026-12-21): the command line refreshes its index once a day, as the MCP server does.
+- [x] **DT-CORE-104** (2026-12-22): on Windows, piped reports, answers and tracebacks are UTF-8. A `→` in the report
+  stopped `check-upgrade` with exit 2.
 
 **Keywords that go into a catch-all, found by #89 (2026-12-12)**
 - [x] **DT-QA-30**: how often real code passes a keyword a function takes only through `**kwargs` (which DepTime

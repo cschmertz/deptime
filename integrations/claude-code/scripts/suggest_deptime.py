@@ -59,7 +59,7 @@ def _already_suggested(session: str, line: str) -> bool:
 
 def main() -> int:
     try:
-        payload = json.load(sys.stdin)
+        payload = json.load(sys.stdin.buffer)  # UTF-8, which isn't what Windows gives a pipe
     except (json.JSONDecodeError, ValueError):
         return 0
     if payload.get("tool_name") != "Bash":

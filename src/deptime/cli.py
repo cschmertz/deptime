@@ -15,6 +15,7 @@ Hosting (optional):
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import sys
@@ -128,9 +129,11 @@ def _installed_pin(item: str) -> tuple[str, str]:
 
 
 def cmd_explain(args: argparse.Namespace, settings: Settings) -> int:
-    text = Path(args.file).read_text() if args.file else sys.stdin.read()
+    from deptime.lockfiles import decode
+
+    text = decode(Path(args.file).read_bytes() if args.file else sys.stdin.buffer.read())
     installed = dict(args.installed)
-    freeze = Path(args.freeze).read_text() if args.freeze else None
+    freeze = decode(Path(args.freeze).read_bytes()) if args.freeze else None
     _print(_dt(settings).explain_error(text, installed or None, freeze, args.min_confidence))
     return 0
 
@@ -420,6 +423,9 @@ def cmd_serve(args: argparse.Namespace, settings: Settings) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        # On Windows, Python before 3.15 gives a pipe the system's code page, which has no `→`.
+        sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(
         prog="deptime", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )

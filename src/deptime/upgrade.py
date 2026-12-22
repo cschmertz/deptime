@@ -61,8 +61,6 @@ SKIP_DIRS = {
     ".ruff_cache",
 }
 
-Key = str | tuple[str, str]
-
 
 # ------------------------------------------------------------------------------------------------- reading the code
 def project_files(root: Path) -> list[str]:
@@ -138,51 +136,24 @@ def own_modules(files: Iterable[str]) -> set[str]:
 
 @dataclass
 class _Read:
-    """One package's uses across the project, with where each happens."""
+    """One package's uses across the project, each with the file it is in."""
 
-    uses: snippet.Uses = field(default_factory=snippet.Uses)
-    at: dict[Key, list[UseLocation]] = field(default_factory=dict)
-    kwarg_at: dict[tuple[Key, str], list[UseLocation]] = field(default_factory=dict)
-    call_at: dict[Key, list[UseLocation]] = field(default_factory=dict)
+    sites: list[tuple[str, snippet.Site]] = field(default_factory=list)
     files: set[str] = field(default_factory=set)
 
+    @property
+    def uses(self) -> snippet.Uses:
+        return snippet.Uses([site for _, site in self.sites])
+
     def merge(self, rel: str, found: snippet.Uses) -> None:
-        total = self.uses
-        for path, kwargs in found.paths.items():
-            total.add(path, kwargs)
-        for (built_by, name), kwargs in found.members.items():
-            total.add_member(built_by, name, kwargs)
-        for key, count in found.positional.items():
-            # A call that spreads `*args` or `**kwargs` may cover any parameter, in this file or an earlier one.
-            if count is None or (key in total.positional and total.positional[key] is None):
-                total.positional[key] = None
-            else:
-                total.positional[key] = max(total.positional.get(key) or 0, count or 0)
-        for src, dst in ((found.lines, self.at), (found.call_lines, self.call_at)):
-            for key, lines in src.items():
-                dst.setdefault(key, []).extend(UseLocation(file=rel, line=n) for n in lines)
-        for key, lines in found.kwarg_lines.items():
-            self.kwarg_at.setdefault(key, []).extend(UseLocation(file=rel, line=n) for n in lines)
-        if found.paths or found.members:
+        self.sites += [(rel, site) for site in found.sites]
+        if found.sites:
             self.files.add(rel)
 
 
-def _keys(path: str, uses: snippet.Uses) -> list[Key]:
-    """The reader's keys a checked path came from: the path itself, and members read off an object a call to a class
-    built (`client.get` is `httpx.Client.get`)."""
-    owner, _, attr = path.rpartition(".")
-    keys: list[Key] = [path]
-    if (owner, attr) in uses.members:
-        keys.append((owner, attr))
-    return keys
-
-
-def _locations(table: dict, keys: list) -> list[UseLocation]:
-    seen: dict[tuple[str, int], UseLocation] = {}
-    for key in keys:
-        for loc in table.get(key, []):
-            seen.setdefault((loc.file, loc.line), loc)
-    return sorted(seen.values(), key=lambda loc: (loc.file, loc.line))
+def _locations(sites: Iterable[tuple[str, snippet.Site]]) -> list[UseLocation]:
+    lines = sorted({(rel, site.line) for rel, site in sites})
+    return [UseLocation(file=rel, line=line) for rel, line in lines]
 
 
 # ----------------------------------------------------------------------------------------------------- the check
@@ -209,7 +180,7 @@ def _explain(kind: str, kwarg: str | None, r: SymbolCheck, at: str) -> str:
         return f"`{r.path}` doesn't take the keyword `{kwarg}` at {at}."
     if kind == "missing_args":
         args = ", ".join(f"`{a}`" for a in r.missing_args)
-        return f"`{r.path}` requires {args} at {at}, which the calls don't pass."
+        return f"`{r.path}` requires {args} at {at}, which these calls don't pass."
     if kind == "raises":
         return f"`{r.path}` does nothing but raise at {at}: {untrusted_text(r.raises)}"
     return (
@@ -363,16 +334,81 @@ def check_upgrade(
     return result
 
 
-def _results(dt, name: str, spec, version: str, queries: list[SymbolQuery]) -> CheckSymbolsResult:
-    return dt._check_symbols(name, spec, version, queries)
+@dataclass
+class _Asked:
+    """One way the project uses a path (a call with these arguments, or the name alone) and what each version says."""
+
+    call: snippet.Call | None
+    sites: list[tuple[str, snippet.Site]]
+    at_to: SymbolCheck
+    at_from: SymbolCheck | None
+
+    def before(self) -> set[tuple[str, str | None]]:
+        return set(_flags(self.at_from, self.call is not None)) if self.at_from is not None else set()
+
+
+@dataclass
+class _Flagged:
+    """The uses of a path that fail the same way: one break, or one notice when they failed before the update too."""
+
+    kind: str
+    kwarg: str | None
+    check: SymbolCheck
+    failed_before: bool
+    sites: list[tuple[str, snippet.Site]] = field(default_factory=list)
+
+
+def _flagged(asked: list[_Asked]) -> list[_Flagged]:
+    """What fails at the new version, each use judged by itself (DT-CORE-98): calls that miss different arguments, or
+    pass different numbers of them by position, are different breaks, each with its own lines."""
+    out: dict[tuple, _Flagged] = {}
+    for a in asked:
+        before = a.before()
+        for kind, kwarg in _flags(a.at_to, a.call is not None):
+            told: object = None
+            if kind == "missing_args":
+                told = tuple(a.at_to.missing_args)
+            elif kind == "too_many_positional" and a.call is not None:
+                told = a.call.positional
+            failed_before = (kind, kwarg) in before
+            key = (kind, kwarg, told, failed_before)
+            out.setdefault(key, _Flagged(kind, kwarg, a.at_to, failed_before)).sites += a.sites
+    return list(out.values())
+
+
+def _ask(
+    dt, spec, change: DependencyChange, read: _Read
+) -> tuple[CheckSymbolsResult, dict[str, list[_Asked]]]:
+    """check_symbols' answer at each version for every way the project uses each path."""
+    name, to, before = spec.name, change.to_version, change.from_version
+    paths = dt._code_paths(name, to, read.uses)
+    grouped: dict[str, dict[snippet.Call | None, list[tuple[str, snippet.Site]]]] = {
+        p: {} for p in paths.values()
+    }
+    for rel, site in read.sites:
+        if site.key in paths:
+            grouped[paths[site.key]].setdefault(site.call, []).append((rel, site))
+    shapes = [(path, call, sites) for path, by_call in grouped.items() for call, sites in by_call.items()]
+    queries = [
+        SymbolQuery(path=path, kwargs=list(call.kwargs), positional=call.positional)
+        if call is not None
+        else SymbolQuery(path=path)
+        for path, call, _ in shapes
+    ]
+    at_to = dt._check_symbols(name, spec, to, queries)
+    known = before is not None and dt.store.resolve_version(name, before)[0] is not None
+    at_from = dt._check_symbols(name, spec, before, queries).results if known else [None] * len(queries)
+    out: dict[str, list[_Asked]] = {path: [] for path in grouped}
+    for (path, call, sites), new, old in zip(shapes, at_to.results, at_from, strict=True):
+        out[path].append(_Asked(call, sites, new, old))
+    return at_to, out
 
 
 def _check_package(
     dt, spec, change: DependencyChange, read: _Read, alias: str | None = None
 ) -> tuple[PackageUpgrade, int]:
     name, to, before = spec.name, change.to_version, change.from_version
-    queries, count = dt._code_queries(name, to, [], read.uses)
-    at_to = _results(dt, name, spec, to, queries)
+    at_to, paths = _ask(dt, spec, change, read)
     newest = dt.store.releases(name)[-1]["version"]
     newer = to is not None and (v := _version(to)) is not None and v > Version(newest)
     notes = [alias, at_to.note]
@@ -383,74 +419,59 @@ def _check_package(
         change=change,
         resolved_version=at_to.resolved_version,
         exact=at_to.exact,
-        uses=count,
+        uses=len(paths),
         files=len(read.files),
         note=" ".join(n for n in notes if n) or None,
         newer_than_index=newer,
     )
-    if at_to.resolved_version is None or not queries:
+    if at_to.resolved_version is None or not paths:
         return upgrade, 0
-    from_row = dt.store.resolve_version(name, before)[0] if before else None
-    at_from = _results(dt, name, spec, before, queries) if from_row is not None else None
-    if at_from is None and before:
+    if before and dt.store.resolve_version(name, before)[0] is None:
         extra = f"{before} is older than the earliest indexed release, so uses that fail there too aren't set apart."
         upgrade.note = " ".join(n for n in (upgrade.note, extra) if n)
     row, exact = dt.store.resolve_version(name, to)
     hidden = 0
-    called_keys = set(read.call_at)
-    for i, (q, r) in enumerate(zip(queries, at_to.results, strict=True)):
-        keys = _keys(q.path, read.uses)
-        called = any(k in called_keys for k in keys)
-        where = _locations(read.at, keys)
+
+    def suppressed(symbol: str, issue: str) -> bool:
+        return any(s.matches(pkg, symbol, issue) for s in dt.suppressions for pkg in {name, change.package})
+
+    for asked in paths.values():
+        r = asked[0].at_to  # its status is the path's, whatever a call passes
         if r.status in ("unknown", "not_indexed"):
+            where = _locations(x for a in asked for x in a.sites)
             upgrade.notices.append(
                 UpgradeNotice(path=r.path, status="unknown", detail=r.hint or r.status, locations=where)
             )
             continue
-        before_r = at_from.results[i] if at_from is not None else None
-        before_flags = (
-            set(_flags(before_r, called))
-            if before_r is not None and before_r.status in ("present", "missing")
-            else set()
-        )
-        flags = _flags(r, called)
-        for kind, kwarg in flags:
-            if kind == "rejected_kwarg":
-                locs = _locations(read.kwarg_at, [(k, kwarg) for k in keys])
-            elif kind in ("missing_args", "too_many_positional", "raises"):
-                locs = _locations(read.call_at, keys) or where
-            else:
-                locs = where
-            explanation = _explain(kind, kwarg, r, at_to.resolved_version)
-            if (kind, kwarg) in before_flags:
+        for f in _flagged(asked):
+            explanation = _explain(f.kind, f.kwarg, f.check, at_to.resolved_version)
+            if f.failed_before:
                 upgrade.notices.append(
                     UpgradeNotice(
                         path=r.path,
                         status="failing_before",
                         detail=f"Flagged at {before} too: {explanation}",
-                        locations=locs,
+                        locations=_locations(f.sites),
                     )
                 )
                 continue
-            finding = _finding(dt, spec, kind, kwarg, r, row, exact, to)
-            issue = finding.issue if finding else kind
-            symbol = finding.symbol if finding else r.path
-            if any(s.matches(pkg, symbol, issue) for s in dt.suppressions for pkg in {name, change.package}):
+            finding = _finding(dt, spec, f.kind, f.kwarg, f.check, row, exact, to)
+            if suppressed(finding.symbol if finding else r.path, finding.issue if finding else f.kind):
                 hidden += 1
                 continue
             upgrade.breaks.append(
                 UpgradeBreak(
                     path=r.path,
-                    kind=kind,
-                    kwarg=kwarg,
-                    missing_args=r.missing_args if kind == "missing_args" else [],
+                    kind=f.kind,
+                    kwarg=f.kwarg,
+                    missing_args=f.check.missing_args if f.kind == "missing_args" else [],
                     explanation=explanation,
-                    locations=locs,
+                    locations=_locations(f.sites),
                     finding=finding,
                     internal=r.internal,
                 )
             )
-        for kwarg in r.unchecked_kwargs:
+        for kwarg in dict.fromkeys(k for a in asked for k in a.at_to.unchecked_kwargs):
             # DT-CORE-94 (DT-QA-30's R3): a keyword only `**kwargs` takes is one DepTime can't rule out, use by use.
             detail = (
                 f"the signature at {at_to.resolved_version} doesn't name {kwarg} and takes it through"
@@ -463,21 +484,23 @@ def _check_package(
                     # A notice's detail is capped as a whole, so the quote takes the room left and stays closed.
                     quote = untrusted_text(message, max(MAX_CHARS - len(detail) - len(' ("")'), 1))
                     detail += f' ("{quote}")'
+            passing = (x for a in asked if kwarg in a.at_to.unchecked_kwargs for x in a.sites)
             upgrade.notices.append(
                 UpgradeNotice(
                     path=r.path,
                     status="unknown",
                     kwarg=kwarg,
                     detail=detail,
-                    locations=_locations(read.kwarg_at, [(k, kwarg) for k in keys]) or where,
+                    locations=_locations(passing),
                 )
             )
-        if not flags and r.deprecated:
-            if any(
-                s.matches(pkg, r.path, "deprecated")
-                for s in dt.suppressions
-                for pkg in {name, change.package}
-            ):
+        deprecated: dict[tuple[str, bool], list[tuple[str, snippet.Site]]] = {}
+        for a in asked:
+            if a.at_to.deprecated and not _flags(a.at_to, a.call is not None):
+                new = not (a.at_from is not None and a.at_from.deprecated)
+                deprecated.setdefault((a.at_to.deprecated, new), []).extend(a.sites)
+        for (message, new), sites in deprecated.items():
+            if suppressed(r.path, "deprecated"):
                 hidden += 1
                 continue
             since, _ = dt._deprecation(name, r.path)
@@ -485,10 +508,10 @@ def _check_package(
                 UpgradeNotice(
                     path=r.path,
                     status="deprecated",
-                    detail=r.deprecated,
-                    new=not (before_r is not None and before_r.deprecated),
+                    detail=message,
+                    new=new,
                     deprecated_in=since,
-                    locations=where,
+                    locations=_locations(sites),
                 )
             )
     return upgrade, hidden
@@ -559,7 +582,7 @@ def _break_line(b: UpgradeBreak, at: str, quote: bool = True) -> str:
     reason = {
         "missing": f"missing at {at}",
         "rejected_kwarg": f"the keyword isn't accepted at {at}",
-        "missing_args": f"requires {', '.join(_code(a) for a in b.missing_args)} at {at}, which the calls don't pass",
+        "missing_args": f"requires {', '.join(_code(a) for a in b.missing_args)} at {at}, which these calls don't pass",
     }.get(b.kind) or _md(b.explanation.replace("`", ""))
     parts = [f"- {use}: {reason}."]
     f = b.finding

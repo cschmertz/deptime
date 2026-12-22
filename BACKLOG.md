@@ -108,8 +108,8 @@ In order. The first line of each phase is what it delivers.
   a test fails on the next key or address.
 - [x] **DT-QA-31** (2026-12-21): the holdout gate fails on any single answer that turns wrong. It compared rates, so it
   passed with every uvicorn name reported gone (48 of 7,419 answers).
-- [ ] **DT-CORE-98**: `check-upgrade` judges each call by itself: today a correct call to a function hides a broken one
-  (django 4.0's `get_random_string()`), and one bad call marks the good ones · `P1` `M`
+- [x] **DT-CORE-98** (2026-12-21): `check-upgrade` judges each call by itself: a correct call hid a broken one (django
+  4.0's `get_random_string()`), and one bad call marked the good ones.
 - [ ] **DT-CORE-99**: imports guarded by `except ImportError` or a version check don't fail the check · `P1` `M`
 - [ ] **DT-CORE-100**: in a repository with several pinned projects, an update is checked against its own project's
   code only · `P1` `M`

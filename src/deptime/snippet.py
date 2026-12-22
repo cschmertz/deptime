@@ -14,52 +14,57 @@ from dataclasses import dataclass, field
 MAX_CODE_CHARS = 100_000
 
 
+Key = (
+    str | tuple[str, str]
+)  # a dotted path, or (path the object was built by calling, attribute read off the object)
+
+
+@dataclass(frozen=True)
+class Call:
+    """What one call passes: how many arguments by position (DT-CORE-34), or None when it spreads `*args` or
+    `**kwargs`, which may cover any parameter; and its keywords."""
+
+    positional: int | None
+    kwargs: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Site:
+    """One use of the package in the code: what, on which line, and what it passes when it is a call (DT-CORE-98:
+    each call is judged by itself, so a correct one can't hide a broken one)."""
+
+    key: Key
+    line: int
+    call: Call | None = None
+
+
 @dataclass
 class Uses:
-    paths: dict[str, list[str]] = field(default_factory=dict)  # dotted path -> keyword arguments passed to it
-    # (path the object was built by calling, attribute read off the object) -> keyword arguments, if a call
-    members: dict[tuple[str, str], list[str]] = field(default_factory=dict)
-    # How many arguments the calls to a path (or member) pass by position, the most any call does (DT-CORE-34); None
-    # once a call spreads `*args` or `**kwargs`, which may cover any parameter. Only paths that are called.
-    positional: dict[str | tuple[str, str], int | None] = field(default_factory=dict)
-    # Where each path (or member) is used, and where each keyword is passed to it: line numbers, in order (DT-CORE-58).
-    lines: dict[str | tuple[str, str], list[int]] = field(default_factory=dict)
-    kwarg_lines: dict[tuple[str | tuple[str, str], str], list[int]] = field(default_factory=dict)
-    call_lines: dict[str | tuple[str, str], list[int]] = field(default_factory=dict)  # where it is called
+    sites: list[Site] = field(default_factory=list)
 
-    def _at(self, key: str | tuple[str, str], kwargs: list[str] | None, line: int | None) -> None:
-        if line is None:
-            return
-        seen = self.lines.setdefault(key, [])
-        if line not in seen:
-            seen.append(line)
-        for k in kwargs or ():
-            at = self.kwarg_lines.setdefault((key, k), [])
-            if line not in at:
-                at.append(line)
+    @property
+    def paths(self) -> dict[str, list[str]]:
+        """Each dotted path used, with every keyword argument passed to it."""
+        return {k: v for k, v in self._kwargs().items() if isinstance(k, str)}
 
-    def add(self, path: str, kwargs: list[str] | None = None, line: int | None = None) -> None:
-        known = self.paths.setdefault(path, [])
-        known.extend(k for k in kwargs or () if k not in known)
-        self._at(path, kwargs, line)
+    @property
+    def members(self) -> dict[tuple[str, str], list[str]]:
+        """Each attribute read off a built object, with every keyword argument passed to it, if called."""
+        return {k: v for k, v in self._kwargs().items() if isinstance(k, tuple)}
 
-    def add_member(
-        self, built_by: str, name: str, kwargs: list[str] | None = None, line: int | None = None
-    ) -> None:
-        known = self.members.setdefault((built_by, name), [])
-        known.extend(k for k in kwargs or () if k not in known)
-        self._at((built_by, name), kwargs, line)
+    def _kwargs(self) -> dict[Key, list[str]]:
+        out: dict[Key, dict[str, None]] = {}
+        for s in self.sites:
+            out.setdefault(s.key, {}).update(dict.fromkeys(s.call.kwargs if s.call else ()))
+        return {k: list(v) for k, v in out.items()}
 
-    def called(self, key: str | tuple[str, str], call: ast.Call) -> None:
-        spread = any(isinstance(a, ast.Starred) for a in call.args) or any(
-            k.arg is None for k in call.keywords
-        )
-        at = self.call_lines.setdefault(key, [])
-        if call.lineno not in at:
-            at.append(call.lineno)
-        if key in self.positional and self.positional[key] is None:
-            return
-        self.positional[key] = None if spread else max(self.positional.get(key) or 0, len(call.args))
+    def calls(self) -> dict[Key, list[Call]]:
+        """The distinct ways each path (or member) is called, in order."""
+        out: dict[Key, dict[Call, None]] = {}
+        for s in self.sites:
+            if s.call is not None:
+                out.setdefault(s.key, {})[s.call] = None
+        return {k: list(v) for k, v in out.items()}
 
 
 def _within(path: str, roots: tuple[str, ...]) -> bool:
@@ -79,11 +84,24 @@ class _Reader(ast.NodeVisitor):
         self.built: dict[str, str] = {}  # local name -> the package path called to build it
         self.uses = Uses()
 
+    def _use(self, key: Key, node: ast.stmt | ast.expr) -> None:
+        self.uses.sites.append(
+            Site(key, node.lineno, self._call(node) if isinstance(node, ast.Call) else None)
+        )
+
+    @staticmethod
+    def _call(node: ast.Call) -> Call:
+        spread = any(isinstance(a, ast.Starred) for a in node.args) or any(
+            k.arg is None for k in node.keywords
+        )
+        kwargs = tuple(k.arg for k in node.keywords if k.arg is not None)
+        return Call(None if spread else len(node.args), kwargs)
+
     def visit_Import(self, node: ast.Import) -> None:
         for a in node.names:
             if not _within(a.name, self.roots):
                 continue
-            self.uses.add(a.name, line=node.lineno)
+            self._use(a.name, node)
             if a.asname:
                 self.bound[a.asname] = a.name
             else:
@@ -96,7 +114,7 @@ class _Reader(ast.NodeVisitor):
         if _within(node.module, self.roots):
             # The module itself is a use too: `from langchain.llms import OpenAI` fails when `langchain.llms` is gone,
             # and that is the line to fix (DT-CORE-69).
-            self.uses.add(node.module, line=node.lineno)
+            self._use(node.module, node)
         for a in node.names:
             if a.name == "*":
                 continue
@@ -104,7 +122,7 @@ class _Reader(ast.NodeVisitor):
             # `from google import genai` imports the package `google.genai` from a namespace it doesn't own.
             if not _within(path, self.roots):
                 continue
-            self.uses.add(path, line=node.lineno)
+            self._use(path, node)
             self.bound[a.asname or a.name] = path
 
     def _path(self, node: ast.expr) -> str | None:
@@ -131,10 +149,6 @@ class _Reader(ast.NodeVisitor):
             return self._own(node.func)
         return None
 
-    @staticmethod
-    def _kwargs(call: ast.Call) -> list[str]:
-        return [k.arg for k in call.keywords if k.arg is not None]
-
     def visit_Assign(self, node: ast.Assign) -> None:
         self.generic_visit(node)
         built = self._own(node.value.func) if isinstance(node.value, ast.Call) else None
@@ -160,23 +174,25 @@ class _Reader(ast.NodeVisitor):
     visit_AsyncWith = visit_With
 
     def visit_Call(self, node: ast.Call) -> None:
-        path = self._own(node.func)
-        if path is not None:
-            self.uses.add(path, self._kwargs(node), node.lineno)
-            self.uses.called(path, node)
-        elif isinstance(node.func, ast.Attribute) and (built := self._built_by(node.func.value)):
-            self.uses.add_member(built, node.func.attr, self._kwargs(node), node.lineno)
-            self.uses.called((built, node.func.attr), node)
-        self.generic_visit(node)
+        func = node.func
+        if (path := self._own(func)) is not None:
+            self._use(path, node)  # the name called is part of the call, not another use
+        elif isinstance(func, ast.Attribute) and (built := self._built_by(func.value)):
+            self._use((built, func.attr), node)
+            self.visit(func.value)
+        else:
+            self.visit(func)
+        for part in (*node.args, *node.keywords):
+            self.visit(part)
 
     def visit_Attribute(self, node: ast.Attribute) -> None:
         if isinstance(node.ctx, ast.Load):
             path = self._own(node)
             if path is not None:
-                self.uses.add(path, line=node.lineno)
+                self._use(path, node)
                 return  # its parts are part of the path
             if built := self._built_by(node.value):
-                self.uses.add_member(built, node.attr, line=node.lineno)
+                self._use((built, node.attr), node)
         self.generic_visit(node)
 
 

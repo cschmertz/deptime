@@ -924,7 +924,7 @@ class DepTime:
         name = canonicalize_name(package)
         spec = self._spec(name)
         queries, notation = _call_notation(list(symbols or []))
-        read = None
+        read, missing = None, {}
         if code is not None:
             if len(code) > snippet.MAX_CODE_CHARS:
                 read = (
@@ -936,12 +936,15 @@ class DepTime:
                 if uses is None:
                     read = "The code doesn't parse as Python, or nests too deeply to read, so nothing was read from it."
                 else:
+                    missing = self._calls_missing(name, spec, version, queries, uses)
                     queries, count = self._code_queries(name, version, queries, uses)
                     read = f"{count} name{'' if count == 1 else 's'} of {name} read from the code."
                     if len(queries) > MAX_CODE_SYMBOLS:
                         read += f" Only the first {MAX_CODE_SYMBOLS} names are checked."
                         queries = queries[:MAX_CODE_SYMBOLS]
         result = self._check_symbols(name, spec, version, queries)
+        for r in result.results:
+            r.missing_args = missing.get(r.path, r.missing_args)
         stand_in = self._stand_in_note(name, [result.resolved_version])
         if read or notation or stand_in:
             result.note = " ".join(n for n in (notation, read, result.note, stand_in) if n)
@@ -1264,31 +1267,56 @@ class DepTime:
             update={"path": full, "hint": hint + (f"; {result.hint}" if result.hint else "")}
         )
 
+    def _code_paths(self, name: str, version: str, uses: snippet.Uses) -> dict[snippet.Key, str]:
+        """The path each of the snippet's uses asks about. An attribute read off an object a call built counts only
+        where the index shows that call builds a class at `version`: `client.get` is `httpx.Client.get`."""
+        row = self.store.resolve_version(name, version)[0] if self.store and self._indexed(name) else None
+        out: dict[snippet.Key, str] = {path: path for path in uses.paths}
+        for built_by, attr in uses.members:
+            if row is not None and self._builds_class(name, built_by, row["ordinal"]):
+                out[(built_by, attr)] = f"{built_by}.{attr}"
+        return out
+
     def _code_queries(
         self, name: str, version: str, given: list[SymbolQuery], uses: snippet.Uses
     ) -> tuple[list[SymbolQuery], int]:
-        """`given` plus the snippet's paths, with the keyword arguments passed to each; an attribute read off an object
-        a call built counts only where the index shows that call builds a class at `version`."""
+        """`given` plus the snippet's paths, once each, with every keyword argument passed to it and the most
+        arguments any call passes by position. Whether a call leaves a required one out is asked call by call
+        (`_calls_missing`)."""
         merged: dict[str, list[str]] = {}
-        positional: dict[str, int | None] = {q.path: q.positional for q in given if q.positional is not None}
+        positional: dict[str, int | None] = {}
         for q in given:
             merged.setdefault(q.path, []).extend(q.kwargs)
-        found = dict(uses.paths)
-        for key, count in uses.positional.items():
-            if isinstance(key, str) and key not in positional:
-                positional[key] = count
-        row = self.store.resolve_version(name, version)[0] if self.store and self._indexed(name) else None
-        for (built_by, attr), kwargs in uses.members.items():
-            if row is not None and self._builds_class(name, built_by, row["ordinal"]):
-                found.setdefault(f"{built_by}.{attr}", []).extend(kwargs)
-                if (built_by, attr) in uses.positional:
-                    positional.setdefault(f"{built_by}.{attr}", uses.positional[(built_by, attr)])
-        for path, kwargs in found.items():
+            if q.positional is not None:
+                positional[q.path] = q.positional
+        asked = set(positional)
+        paths = self._code_paths(name, version, uses)
+        kwargs, calls = {**uses.paths, **uses.members}, uses.calls()
+        for key, path in paths.items():
             known = merged.setdefault(path, [])
-            known.extend(k for k in kwargs if k not in known)
-        return [SymbolQuery(path=p, kwargs=k, positional=positional.get(p)) for p, k in merged.items()], len(
-            found
-        )
+            known.extend(k for k in kwargs[key] if k not in known)
+            counts = [c.positional for c in calls.get(key, []) if c.positional is not None]
+            if counts and path not in asked:
+                positional[path] = max(positional.get(path) or 0, *counts)
+        queries = [SymbolQuery(path=p, kwargs=k, positional=positional.get(p)) for p, k in merged.items()]
+        return queries, len(set(paths.values()))
+
+    def _calls_missing(
+        self, name: str, spec: PackageSpec, version: str, given: list[SymbolQuery], uses: snippet.Uses
+    ) -> dict[str, list[str]]:
+        """The required arguments some call to each path doesn't pass (DT-CORE-98): judged call by call, so
+        `token(5)` doesn't answer for `token()`."""
+        paths, calls = self._code_paths(name, version, uses), uses.calls()
+        asked = [q for q in given if q.positional is not None]
+        asked += [
+            SymbolQuery(path=path, kwargs=list(c.kwargs), positional=c.positional)
+            for key, path in paths.items()
+            for c in calls.get(key, [])
+        ]
+        out: dict[str, dict[str, None]] = {}
+        for r in self._check_symbols(name, spec, version, asked).results:
+            out.setdefault(r.path, {}).update(dict.fromkeys(r.missing_args))
+        return {path: list(args) for path, args in out.items()}
 
     def _builds_class(self, name: str, path: str, ordinal: int) -> bool:
         """Whether calling `path` builds an object of a class whose attributes can be checked: a class at the release,

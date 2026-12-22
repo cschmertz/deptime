@@ -929,10 +929,13 @@ def test_check_symbols_lists_required_arguments_a_call_doesnt_pass():
     assert missing("req.only", 1, ["k"]) == []
     assert missing("req.many", 3) == []
     assert missing("req.Kit", 0) == ["client"] and missing("req.Kit", 1) == []  # `self` comes bound
-    # From code: the most positional arguments any call passes, and nothing once one spreads *args or **kwargs.
+    # From code: call by call (DT-CORE-98), and nothing for one that spreads *args or **kwargs.
     code = "import req\nreq.plot()\nreq.Kit(c)\nreq.only(*xs)\n"
     got = {r.path: r.missing_args for r in dt.check_symbols("req", "1.0", code=code).results}
     assert got == {"req": [], "req.plot": ["fig"], "req.Kit": [], "req.only": []}
+    code = "import req\nreq.plot(f)\nreq.plot()\nreq.only(1, k=2)\nreq.only(1)\nreq.only(*xs)\nreq.Kit(client=c)\n"
+    got = {r.path: r.missing_args for r in dt.check_symbols("req", "1.0", code=code).results}
+    assert got == {"req": [], "req.plot": ["fig"], "req.only": ["k"], "req.Kit": []}
 
 
 def test_check_symbols_flags_more_positional_arguments_than_the_signature_takes():

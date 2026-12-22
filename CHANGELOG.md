@@ -61,6 +61,13 @@ are data: they can grow in any release.)
 
 ## [Unreleased]
 
+### Changed
+- `check-upgrade` judges each call by itself. Calls to one function used to be merged, so one correct call hid a broken
+  one and the check passed (django 4.0's `get_random_string()` beside `get_random_string(50)`), and one broken call
+  marked the correct ones as errors (pandas 2.0's `concat(x, 1)`). Calls that fail in different ways are now separate
+  breaks, each with its own lines, and a deprecated argument is listed only at the calls that pass it. `check_symbols`
+  with `code` lists a required argument in `missing_args` when any call leaves it out (DT-CORE-98).
+
 ## [1.3.2] - 2026-12-21
 
 The upgrade report stops calling every replacement proven. "The index proves `a` -> `b`" is now kept for the same thing

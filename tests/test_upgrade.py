@@ -27,13 +27,26 @@ def _change(frm: str | None, to: str | None, package: str = "httpx") -> Dependen
     return DependencyChange(package=package, from_version=frm, to_version=to, source="uv.lock")
 
 
-def test_reader_records_lines_of_uses_calls_and_keywords():
-    uses = snippet.uses_in(CODE, ("httpx",))
+def _sites(uses: snippet.Uses | None) -> list[tuple]:
+    """(what is used, line, arguments by position, keywords) of each use; the name alone has no arguments."""
     assert uses is not None
-    assert uses.lines["httpx"] == [1]
-    assert uses.lines["httpx.Client"] == [3] and uses.call_lines["httpx.Client"] == [3]
-    assert uses.kwarg_lines[("httpx.Client", "proxies")] == [3]
-    assert uses.lines[("httpx.Client", "get")] == [4]
+    return [(s.key, s.line, *((s.call.positional, s.call.kwargs) if s.call else ())) for s in uses.sites]
+
+
+def test_reader_records_each_use_with_its_line_and_arguments():
+    assert _sites(snippet.uses_in(CODE, ("httpx",))) == [
+        ("httpx", 1),
+        ("httpx.Client", 3, 0, ("proxies", "timeout")),
+        (("httpx.Client", "get"), 4, 1, ()),
+        ("httpx.OldThing", 5, 0, ()),
+    ]
+    code = "import httpx\nhttpx.Client(\n  *args, a=1\n).get(httpx.URL('u'), **kw).text\n"
+    assert _sites(snippet.uses_in(code, ("httpx",))) == [
+        ("httpx", 1),
+        (("httpx.Client", "get"), 2, None, ()),
+        ("httpx.Client", 2, None, ("a",)),
+        ("httpx.URL", 4, 1, ()),
+    ]
 
 
 def test_a_removed_keyword_is_a_break_with_where_and_what_replaces_it(dt):
@@ -107,12 +120,13 @@ def test_the_module_of_a_from_import_and_a_namespace_package_are_read():
     # DT-CORE-69: `from langchain.llms import OpenAI` uses `langchain.llms` too, and `from google import genai`
     # imports `google.genai` from a namespace the package doesn't own.
     code = "from httpx.legacy import Old\nfrom google import genai\nc = genai.Client()\nc.models\n"
-    uses = snippet.uses_in(code, ("httpx", "google.genai"))
-    assert uses is not None
-    assert uses.lines["httpx.legacy"] == [1] and uses.lines["httpx.legacy.Old"] == [1]
-    assert uses.lines["google.genai"] == [2] and uses.call_lines["google.genai.Client"] == [3]
-    assert uses.lines[("google.genai.Client", "models")] == [4]
-    assert "google" not in uses.paths and "google.genai.genai" not in uses.paths
+    assert _sites(snippet.uses_in(code, ("httpx", "google.genai"))) == [
+        ("httpx.legacy", 1),
+        ("httpx.legacy.Old", 1),
+        ("google.genai", 2),
+        ("google.genai.Client", 3, 0, ()),
+        (("google.genai.Client", "models"), 4),
+    ]
 
 
 def test_import_of_a_submodule_binds_the_namespace_but_only_its_own_chains_are_read():
@@ -522,12 +536,150 @@ def test_cli_usage_errors(tmp_path, settings, monkeypatch, capsys):
     assert "pass --from" in capsys.readouterr().err
 
 
-def test_a_spread_call_in_any_file_covers_every_parameter(dt):
-    """`httpx.request(*args)` in one file: the other file's call with no arguments doesn't count as missing them."""
+def test_a_spread_call_covers_every_parameter_of_its_own_call(dt):
+    """`httpx.request(*args)` may pass anything, so it is never missing an argument; the other file's call with none
+    is judged by itself (DT-CORE-98; it fails at both versions here, so the update isn't the cause)."""
     code = {"a.py": "import httpx\nhttpx.request(*args)\n", "b.py": "import httpx\nhttpx.request()\n"}
     for files in (code, dict(reversed(code.items()))):
         res = check_upgrade(dt, "p", files, [_change("0.27.2", "0.28.1")])
         assert res.breaks == 0, files
+        (notice,) = res.checked[0].notices
+        assert notice.status == "failing_before"
+        assert [(loc.file, loc.line) for loc in notice.locations] == [("b.py", 2)]
+
+
+# ------------------------------------------------------------------------------------- each call by itself (DT-CORE-98)
+def _calls_index() -> DepTime:
+    """`lib` 1.0 -> 2.0: `token` starts to require `length` (django 4.0's get_random_string), `concat` keeps one
+    argument by position (pandas 2.0's concat), and `Table.reindex` two."""
+    from deptime.config import Coverage, VersionPolicy
+    from tests.conftest import _p
+
+    def snap(version: str, new: bool) -> ApiSnapshot:
+        spot = "keyword-only" if new else "positional or keyword"
+        symbols = [
+            SymbolRecord("lib", "module", "lib"),
+            SymbolRecord(
+                "lib.token",
+                "function",
+                "lib.token",
+                [
+                    _p("length", "positional or keyword", None if new else "12"),
+                    _p("chars", "positional or keyword", None if new else "'a'"),
+                ],
+            ),
+            SymbolRecord(
+                "lib.concat",
+                "function",
+                "lib.concat",
+                [_p("objs", "positional or keyword", None), _p("axis", spot, "0"), _p("copy", spot)],
+                deprecated_params={"copy": "copy is deprecated."} if new else None,
+            ),
+            SymbolRecord("lib.Table", "class", "lib.Table"),
+            SymbolRecord("lib.Table.__init__", "function", "lib.Table.__init__", []),
+            SymbolRecord(
+                "lib.Table.reindex",
+                "function",
+                "lib.Table.reindex",
+                [
+                    _p("self", "positional or keyword", None),
+                    _p("level", "positional or keyword", "0"),
+                    _p("drop", spot),
+                ],
+            ),
+        ]
+        return ApiSnapshot(
+            package="lib", version=version, import_names=["lib"], symbols={s.path: s for s in symbols}
+        )
+
+    spec = PackageSpec(name="lib", import_names=("lib",), tier="B")
+    store = IndexStore.memory()
+    store.rebuild_package(spec, [snap("1.0", False), snap("2.0", True)], dict.fromkeys(["1.0", "2.0"]))
+    policy = VersionPolicy(since=None, recent_months=12, include_prereleases=False, include_yanked=False)
+    return DepTime(store, Coverage(policy=policy, packages=(spec,)))
+
+
+def _breaks(code: dict[str, str] | str, frm: str = "1.0", to: str = "2.0") -> list[tuple]:
+    """(path, kind, what, lines) of each break of the update of `lib`."""
+    files = {"a.py": code} if isinstance(code, str) else code
+    (pkg,) = check_upgrade(_calls_index(), "p", files, [_change(frm, to, "lib")]).checked
+    return [
+        (
+            b.path.removeprefix("lib."),
+            b.kind,
+            b.missing_args or b.kwarg,
+            [f"{loc.file}:{loc.line}" for loc in b.locations],
+        )
+        for b in pkg.breaks
+    ]
+
+
+def test_a_correct_call_hides_no_broken_one():
+    """DT-CORE-98: calls to one function were merged, so a call that passes the new argument covered one that doesn't:
+    exit 0 with the update still broken."""
+    broken = "import lib\nlib.token()\n"
+    for good in (
+        "lib.token(50, 'x')",
+        "lib.token(length=5, chars='x')",
+        "lib.token(*args)",
+        "lib.token(**kw)",
+    ):
+        want = [("token", "missing_args", ["length", "chars"], ["a.py:2"])]
+        assert _breaks({"a.py": broken, "b.py": f"import lib\n{good}\n"}) == want, good
+        assert _breaks({"b.py": f"import lib\n{good}\n", "a.py": broken}) == want, good
+        assert _breaks(broken + good + "\n") == want, good
+
+
+def test_calls_that_miss_different_arguments_are_told_apart():
+    code = (
+        "import lib\nlib.token()\nlib.token(5)\nlib.token(chars='x')\nlib.token(5, chars='x')\nlib.token()\n"
+    )
+    assert _breaks(code) == [
+        ("token", "missing_args", ["length", "chars"], ["a.py:2", "a.py:6"]),
+        ("token", "missing_args", ["chars"], ["a.py:3"]),
+        ("token", "missing_args", ["length"], ["a.py:4"]),
+    ]
+
+
+def test_only_the_calls_with_too_many_arguments_are_marked():
+    """`pd.concat([a], 1)` marked `pd.concat([a], axis=1)` and `pd.concat([a])` as errors too."""
+    code = "import lib\nlib.concat(x, 1)\nlib.concat(x, axis=1)\nlib.concat(x)\nlib.concat(*x)\n"
+    assert _breaks(code) == [("concat", "too_many_positional", None, ["a.py:2"])]
+    code = "import lib\nt = lib.Table()\nt.reindex('a')\nt.reindex()\nt.reindex('a', False)\n"
+    code += "u = lib.Table()\nu.reindex(1, 2, 3)\n"
+    # DepTime allows a method one argument more: it may be its instance, passed through the class
+    assert _breaks(code) == [("Table.reindex", "too_many_positional", None, ["a.py:7"])]
+    assert _breaks("import lib\nlib.concat(x, 1)\nlib.concat(*x)\n") == [
+        ("concat", "too_many_positional", None, ["a.py:2"])
+    ]
+
+
+def test_two_calls_on_one_line_are_judged_apart():
+    assert _breaks("import lib\nx = lib.token() + lib.token(5, 'x')\n") == [
+        ("token", "missing_args", ["length", "chars"], ["a.py:2"])
+    ]
+
+
+def test_the_exit_code_stays_1_until_every_call_is_fixed(tmp_path, settings, monkeypatch, capsys):
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    (proj / "a.py").write_text(
+        "import httpx\nhttpx.request('GET', 'u', proxies=1)\nhttpx.request('GET', 'u')\n"
+    )
+    args = (str(proj), "--package", "httpx", "--from", "0.27.2", "--to", "0.28.1")
+    assert _cli(monkeypatch, settings, *args) == 1
+    assert "`a.py:2`." in capsys.readouterr().out
+    (proj / "a.py").write_text("import httpx\nhttpx.request('GET', 'u')\nhttpx.request('GET', 'u')\n")
+    assert _cli(monkeypatch, settings, *args) == 0
+
+
+def test_a_deprecated_argument_is_listed_at_the_calls_that_pass_it():
+    """One call with a deprecated argument listed every line that uses the function."""
+    code = "import lib\nlib.concat(x)\nlib.concat(x, copy=1)\nlib.concat(x, axis=0)\n"
+    (pkg,) = check_upgrade(_calls_index(), "p", {"a.py": code}, [_change("1.0", "2.0", "lib")]).checked
+    got = [(n.path, n.status, n.detail, n.new, [loc.line for loc in n.locations]) for n in pkg.notices]
+    assert pkg.breaks == []
+    assert got == [("lib.concat", "deprecated", "copy is deprecated.", True, [3])]
 
 
 def test_warnings_about_project_code_stay_quiet(dt, recwarn):

@@ -18,6 +18,7 @@ import argparse
 import io
 import json
 import os
+import re
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -246,11 +247,16 @@ def cmd_check_upgrade(args: argparse.Namespace, settings: Settings) -> int:
         return 2
 
 
+OWN_STREAM_RE = re.compile(r"/dev/(?:stdout|stderr|fd/\d+)")  # what `--output` names a stream by
+
+
 def _can_write(out: Path) -> bool:
     """Whether `--output` may write here: a new file, or one that is empty or an earlier report (DT-OSS-29). A project
     can hold a link named like the report, so a link to nothing is refused and a link to a file is judged by the file."""
     from deptime import upgrade
 
+    if OWN_STREAM_RE.fullmatch(str(out)):
+        return True  # `--output /dev/stdout > file`: the shell opened that file, not DepTime
     if not out.exists():
         return not out.is_symlink()
     if not out.is_file():

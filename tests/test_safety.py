@@ -8,7 +8,7 @@ import pytest
 from deptime import cli, lockfiles, snippet, suppressions
 from deptime.index import distribution as dist
 from deptime.models import DependencyChange
-from deptime.upgrade import check_upgrade
+from deptime.upgrade import REPORT_TITLE, check_upgrade
 
 DEEP = "[" * 200_000
 
@@ -93,6 +93,12 @@ def test_output_never_replaces_a_file_deptime_didnt_write(tmp_path, settings, st
     assert _output(monkeypatch, settings, project, empty) == 0
     if sys.platform != "win32":
         assert _output(monkeypatch, settings, project, "/dev/null") == 0
+        # `--output /dev/stdout >> log`: the shell chose the file, whatever is in it.
+        log = tmp_path / "log"
+        log.write_text("an earlier step\n")
+        with log.open("a") as f:
+            assert _output(monkeypatch, settings, project, f"/dev/fd/{f.fileno()}") == 0
+        assert REPORT_TITLE in log.read_text()
 
 
 def _query(store):

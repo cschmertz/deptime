@@ -305,12 +305,15 @@ def upgrade_run() -> tuple[list[str], str, int]:
 
 
 _MARK = re.compile(r"(\*\*.+?\*\*|`[^`]+`)")
-_REPLACEMENT = ("Try ", "(use ", "(try ")
+_REPLACEMENT = ("Try ", "Use ", "(use ", "(try ")
+
+
+_ESCAPED = re.compile(r"\\([\\`*_\[\]<>|#!~])")  # what `upgrade._md` escapes in library text
 
 
 def _report_spans(line: str) -> list[Span]:
-    """One Markdown line as a terminal renderer shows it: bold without asterisks, code without backticks, and the
-    replacement a break names emphasised."""
+    """One Markdown line as a terminal renderer shows it: bold without asterisks, code without backticks, escapes
+    undone, and the replacement a break names emphasised."""
     spans: list[Span] = []
     for part in _MARK.split(line):
         if not part:
@@ -321,7 +324,7 @@ def _report_spans(line: str) -> list[Span]:
             before = spans[-1][1] if spans else ""
             spans.append(("e" if before.endswith(_REPLACEMENT) else "k", part[1:-1]))
         else:
-            spans.append(("t", part))
+            spans.append(("t", _ESCAPED.sub(r"\1", part)))
     return spans
 
 

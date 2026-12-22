@@ -14,7 +14,7 @@ version questions deterministically. Prefer it over guessing or web searching fo
 2. Call `explain_error` with the full traceback and that output as `pip_freeze`.
    For a missing standard-library module (`distutils`, `imp`, `tomllib`), also pass `installed_versions={"python": "<python --version>"}`.
 3. Read `findings[0]`:
-   - `fix`, when present, is the one change the index proves at the installed version: `path` (use `new` where the code uses `old`), `argument` (pass `new` instead of `old`) or `keyword` (pass the argument by name). With `same_object: false` it is a different object or parameter, so check its `signature` and `evidence` before rewriting the call.
+   - `fix`, when present, is the one replacement DepTime can point to at the installed version: `path` (use `new` where the code uses `old`), `argument` (pass `new` instead of `old`) or `keyword` (pass the argument by name). With `same_object: false` it is a different object or parameter, so check its `signature` and `evidence` before rewriting the call.
    - `param_removed` / `symbol_removed` / `module_removed` / `param_kind_changed` → otherwise use `replacements` (highest confidence first), or apply `pin_to_restore` if the user prefers not to migrate. `signature_before` and `signature_after` show the callable on each side, and `links` the release pages and changelog.
      With `internal: true` the name isn't public API, and the code using it is usually another library
      (see the traceback's frames): upgrade that library to a release that supports the new version, or pin.

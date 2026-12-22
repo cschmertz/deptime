@@ -33,9 +33,13 @@ class CuratedHint:
         return f"{self.quote} ({self.url})"
 
 
+def _raw() -> dict:
+    return tomllib.loads(resources.files("deptime").joinpath("curated.toml").read_text(encoding="utf-8"))
+
+
 @cache
 def curated_hints() -> tuple[CuratedHint, ...]:
-    raw = tomllib.loads(resources.files("deptime").joinpath("curated.toml").read_text(encoding="utf-8"))
+    raw = _raw()
     return tuple(
         CuratedHint(h["package"], h["path"], h["target"], h["quote"], h["url"]) for h in raw.get("hint", [])
     )
@@ -44,3 +48,17 @@ def curated_hints() -> tuple[CuratedHint, ...]:
 def hints_for(package: str) -> tuple[CuratedHint, ...]:
     name = canonicalize_name(package)
     return tuple(h for h in curated_hints() if canonicalize_name(h.package) == name)
+
+
+@cache
+def _inverted() -> tuple[tuple[str, str, str], ...]:
+    return tuple(
+        (canonicalize_name(x["package"]), x["param"], x["target"]) for x in _raw().get("inverted", [])
+    )
+
+
+def inverted_for(package: str) -> frozenset[tuple[str, str]]:
+    """`(argument, replacement)` pairs of `package` where the replacement means the opposite and the library's own
+    text doesn't say so (DT-CORE-97)."""
+    name = canonicalize_name(package)
+    return frozenset((param, target) for pkg, param, target in _inverted() if pkg == name)

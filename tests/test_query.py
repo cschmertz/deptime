@@ -1,12 +1,14 @@
 import shutil
 from datetime import date
 
+import pytest
 from packaging.requirements import Requirement
 
 from deptime import stdlib
 from deptime.config import Coverage, PackageSpec, VersionPolicy, load_coverage
 from deptime.index.store import IndexStore
 from deptime.ingest.curated import CuratedHint
+from deptime.ingest.replacements import inverts
 from deptime.ingest.snapshot import ApiSnapshot, ClassRecord, SymbolRecord
 from deptime.models import SymbolCheck, SymbolQuery
 from deptime.query import DepTime, _stdlib_member, parse_installed
@@ -3902,3 +3904,69 @@ def test_a_signature_without_a_catch_all_leaves_nothing_unchecked(dt):
     ).results
     assert (proxies.rejected_kwargs, proxies.unchecked_kwargs) == (["proxies"], [])
     assert (timeout.rejected_kwargs, timeout.unchecked_kwargs, timeout.hint) == ([], [], None)
+
+
+def inverted_dt(known: tuple[tuple[str, str], ...] = ()) -> DepTime:
+    """p9 2.0 takes three arguments out. `strict` -> `lax` means the opposite and only the guide says so;
+    `retry` -> `no_retry` does too and nothing says so but `known`; `size` -> `width` is a plain rename."""
+    spec = PackageSpec(name="p9", import_names=("p9",), tier="B")
+    said = {n: f"`{n}` is deprecated. Use `{t}` instead." for n, t in OPPOSITES}
+
+    def release(params: list[str], deprecated: dict[str, str] | None = None) -> dict[str, SymbolRecord]:
+        fns = {
+            f"p9.{f}": SymbolRecord(
+                f"p9.{f}", "function", f"p9.{f}", [_param(p) for p in params], deprecated_params=deprecated
+            )
+            for f in ("read", "scan")
+        }
+        return {"p9": SymbolRecord("p9", "module", "p9"), **fns}
+
+    old, new = [n for n, _ in OPPOSITES], [t for _, t in OPPOSITES]
+    snaps = [
+        ApiSnapshot("p9", "1.0", ["p9"], release(old)),
+        ApiSnapshot("p9", "1.5", ["p9"], release([*old, *new], said)),
+        ApiSnapshot("p9", "2.0", ["p9"], release(new)),
+    ]
+    guide = "read(strict=...) | 2.0 | lax=... (note: the boolean is inverted)"
+    curated = [CuratedHint("p9", "p9.read(strict)", "lax", guide, "https://example.org/p9#v2")]
+    store = IndexStore.memory()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("deptime.index.store.inverted_for", lambda name: frozenset(known))
+        store.rebuild_package(spec, snaps, curated=curated)
+    return DepTime(store, Coverage(POLICY, (spec,)))
+
+
+OPPOSITES = (("strict", "lax"), ("retry", "no_retry"), ("size", "width"))
+
+
+def _rejected(dt: DepTime, func: str, arg: str):
+    """explain_error's finding for `p9.func(arg=1)` at p9 2.0."""
+    tb = (
+        "Traceback (most recent call last):\n"
+        f'  File "/app/main.py", line 2, in <module>\n    p9.{func}({arg}=1)\n'
+        f"TypeError: {func}() got an unexpected keyword argument '{arg}'\n"
+    )
+    return dt.explain_error(tb, {"p9": "2.0"}).findings[0]
+
+
+def test_an_argument_that_means_the_opposite_is_never_offered_as_a_swap():
+    """DT-CORE-97: polars' `read_csv(missing_utf8_is_empty_string=True)` became `empty_string_is_null=False`, and
+    the report said "the index proves" the new name. One text that says so speaks for the pair across the package."""
+    dt = inverted_dt(known=(("retry", "no_retry"),))
+    for func, (old, new) in [(f, pair) for f in ("read", "scan") for pair in OPPOSITES[:2]]:
+        f = _rejected(dt, func, old)
+        assert f.issue == "param_removed" and f.fix is None
+        assert (f.replacements[0].target, f.replacements[0].confidence) == (new, 0.6)
+        assert inverts(f.replacements[0].evidence)
+        assert f"`{new}` replaces it but means the opposite" in f.explanation
+        assert f"Use `{new}` instead, or pin" not in f.explanation  # the quoted warning may still say it
+    # A plain rename in the same package is still a fix.
+    f = _rejected(dt, "read", "size")
+    assert f.fix is not None and f.fix.new == "width" and "Use `width` instead" in f.explanation
+
+
+def test_an_unlisted_opposite_with_no_text_reads_as_a_rename():
+    """What `[[inverted]]` in curated.toml is for: without the pair, nothing tells `no_retry` from a rename."""
+    dt = inverted_dt()
+    f = _rejected(dt, "read", "retry")
+    assert f.fix is not None and f.fix.new == "no_retry"

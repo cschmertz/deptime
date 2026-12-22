@@ -16,6 +16,41 @@
 # target = "<public path>" or, for an argument, "<parameter to pass instead>"
 # quote = "<what the source says, verbatim, one line>"
 # url = "<https URL of the page>"
+#
+# A target is a name to write in the old one's place, so a hint can't say "-np.inf" or "1/C": leave those out.
+# An argument that means the opposite of the old one (DT-CORE-97) is kept, but never offered as a swap. DepTime
+# reads that from a quote such as "the boolean is inverted"; list the pair below when no text admits it:
+#
+# [[inverted]]
+# package = "<covered distribution>"
+# param = "<old argument>"
+# target = "<new argument>"
+# source = "<where the released source shows it>"
+
+
+[[inverted]]
+package = "huggingface-hub"
+param = "new_session"
+target = "skip_if_logged_in"
+source = "_login.py: 0.36.2 has `if not new_session and get_token() is not None`, 1.19.0 `if skip_if_logged_in and ...`"
+
+[[inverted]]
+package = "huggingface-hub"
+param = "resume_download"
+target = "force_download"
+source = "the warning: downloads always resume; `force_download=True` is for the opposite, a new download"
+
+[[inverted]]
+package = "pydantic"
+param = "allow_mutation"
+target = "frozen"
+source = "fields.py in 2.10.0: `if allow_mutation is False: frozen = True`"
+
+[[inverted]]
+package = "pydantic"
+param = "include"
+target = "exclude"
+source = "fields.py in 2.10.0: `include` does nothing and `exclude` names what to leave out"
 
 
 # anthropic
@@ -1014,13 +1049,6 @@ package = "numpy"
 path = "numpy.seterrobj"
 target = "numpy.errstate"
 quote = "seterrobj | Use the np.errstate context manager instead."
-url = "https://numpy.org/devdocs/numpy_2_0_migration_guide.html#main-namespace"
-
-[[hint]]
-package = "numpy"
-path = "numpy.NINF"
-target = "numpy.inf"
-quote = "NINF | Use -np.inf instead."
 url = "https://numpy.org/devdocs/numpy_2_0_migration_guide.html#main-namespace"
 
 [[hint]]

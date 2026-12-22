@@ -198,6 +198,21 @@ ALIASES = {
 }
 # A target the index contradicts stays listed with its evidence, below anything stated as advice (DT-CORE-12).
 CONTRADICTED_CONFIDENCE = 0.5
+# An argument whose replacement means the reverse (polars' `zero_copy_only` -> `allow_copy`, scikit-learn's `C` ->
+# `alpha`, which is 1/C) isn't a rename: the old value under the new name changes what the code does. It stays
+# listed, below anything stated as advice or offered as a `fix` (DT-CORE-97), so a client that shows only the name
+# can't present it as a swap.
+INVERTED_CONFIDENCE = 0.6
+INVERTED_NOTE = "(note: it means the opposite, so the old value can't be passed as it is)"
+_INVERTED_RE = re.compile(
+    r"\b(?:inverse|opposite|negation|reverse)\s+(?:of|meaning|value)\b"
+    r"|\b(?:is|are|value|meaning)\s+inverted\b"
+    r"|\bmeans\s+the\s+(?:opposite|reverse)\b"
+    r"|=\s*1(?:\.0)?\s*/\s*\w"  # scikit-learn's "the new `alpha` is equivalent to `C=1/alpha`"
+    # transformers' "Use `dequantize=True` instead of `run_compressed=False`"
+    r"|\w=(?:True\W+instead\s+of\W+\w+=False|False\W+instead\s+of\W+\w+=True)\b",
+    re.I,
+)
 # Bare names a package needn't define: "use `float`", "use `warnings`".
 UNCHECKED_BARE = frozenset(dir(builtins)) | frozenset(sys.stdlib_module_names)
 
@@ -207,6 +222,11 @@ class Hint:
     target: str
     confidence: float
     evidence: str
+
+
+def inverts(text: str | None) -> bool:
+    """Whether a library's text says the replacement argument means the reverse of the old one (DT-CORE-97)."""
+    return bool(text and _INVERTED_RE.search(text))
 
 
 def _clean(target: str) -> str:

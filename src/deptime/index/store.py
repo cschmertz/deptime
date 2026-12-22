@@ -7,7 +7,7 @@ import re
 import sqlite3
 import threading
 from collections import OrderedDict, defaultdict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import cache
@@ -20,7 +20,7 @@ from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
 
 from deptime.config import PackageSpec
-from deptime.ingest.curated import CURATED_CONFIDENCE, CuratedHint, hints_for
+from deptime.ingest.curated import CURATED_CONFIDENCE, CuratedHint, hints_for, inverted_for
 from deptime.ingest.diff import (
     ChangeEvent,
     diff_snapshots,
@@ -30,7 +30,15 @@ from deptime.ingest.diff import (
     path_events,
     renamed_names,
 )
-from deptime.ingest.replacements import Hint, PublicNames, deprecates_class, mine
+from deptime.ingest.replacements import (
+    INVERTED_CONFIDENCE,
+    INVERTED_NOTE,
+    Hint,
+    PublicNames,
+    deprecates_class,
+    inverts,
+    mine,
+)
 from deptime.ingest.snapshot import HIDDEN, ApiSnapshot, ClassRecord, LazySnapshot, SymbolRecord
 
 SCHEMA_VERSION = "1"
@@ -403,6 +411,28 @@ def curated_rows(
             if not param or param in had[path]:
                 rows.append((f"{path}({param})" if param else path, hint.target, hint.evidence))
     return rows
+
+
+def _param(path: str) -> str:
+    """The argument in `func(param)`, or "" for a plain path."""
+    return path.partition("(")[2].removesuffix(")")
+
+
+def _cap_inverted(
+    repl: dict[tuple[str, str], tuple[float, str, str]],
+    hints: Sequence[CuratedHint],
+    known: Iterable[tuple[str, str]],
+) -> None:
+    """Lower, in place, each argument's replacement that means the opposite, and say so in its evidence (DT-CORE-97).
+    `known` pairs are the ones no text admits. One text that does speaks for the pair across the package: polars'
+    guide says the boolean is inverted, while `read_csv`'s own warning only says "Use `empty_string_is_null`"."""
+    pairs = set(known) | {(_param(h.path), h.target) for h in hints if inverts(h.quote)}
+    pairs |= {(_param(path), target) for (path, target), (_c, _s, text) in repl.items() if inverts(text)}
+    for (path, target), (conf, source, text) in repl.items():
+        param = _param(path)
+        if param and (param, target) in pairs:
+            text = text if inverts(text) else f"{text} {INVERTED_NOTE}"
+            repl[path, target] = (min(conf, INVERTED_CONFIDENCE), source, text)
 
 
 def _state(rec: SymbolRecord) -> tuple:
@@ -877,6 +907,7 @@ class IndexStore:
             # The library's own text already says it: keep that, so what DepTime finds by itself stays visible.
             if stated(path, target) < STRONG_HINT:
                 add_repl(path, target, CURATED_CONFIDENCE, "curated", evidence)
+        _cap_inverted(repl, hints, inverted_for(name))
 
         with self.conn:
             for table, col in (

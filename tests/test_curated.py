@@ -3,14 +3,16 @@
 import html
 import os
 import re
+import tomllib
 from html.parser import HTMLParser
+from importlib import resources
 
 import httpx
 import pytest
 
 from deptime import stdlib
 from deptime.config import load_coverage
-from deptime.ingest.curated import curated_hints, hints_for
+from deptime.ingest.curated import curated_hints, hints_for, inverted_for
 
 
 def test_every_curated_hint_is_well_formed():
@@ -269,3 +271,25 @@ def test_pandas_2_0_hints_name_what_the_deprecating_release_says_replaces_the_le
     assert shipped == {path: (target, whatsnew + page) for path, (target, page) in expected.items()}
     paths = {h.path for h in hints_for("pandas")}
     assert not any(p.endswith((".generic_parser", ".isAnchored")) for p in paths)
+
+
+def test_no_curated_hint_drops_a_sign_or_an_expression():
+    """DT-CORE-97: a target is the name to write in the old one's place. numpy's guide says "Use -np.inf instead"
+    of `NINF`, and the hint said `numpy.inf`: DepTime told agents the index proved a change of sign."""
+    lost = []
+    for h in curated_hints():
+        name = re.escape(h.target if "(" in h.path else _last_name(h.target))
+        if re.search(rf"(?:(?<![\w-])-|\bnot |\b1\s*/\s*)(?:\w+\.)*{name}\b", h.quote):
+            lost.append(f"{h.path} -> {h.target}: {h.quote}")
+    assert not lost, "\n".join(lost)
+
+
+def test_each_inverted_pair_is_an_argument_of_a_covered_package():
+    raw = tomllib.loads(resources.files("deptime").joinpath("curated.toml").read_text(encoding="utf-8"))
+    coverage = load_coverage()
+    for x in raw["inverted"]:
+        assert coverage.get(x["package"]) is not None, x
+        assert x["param"].isidentifier() and x["target"].isidentifier() and x["param"] != x["target"], x
+        assert x["source"], x
+        assert (x["param"], x["target"]) in inverted_for(x["package"])
+    assert inverted_for("huggingface_hub") and not inverted_for("httpx")

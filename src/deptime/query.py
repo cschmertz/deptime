@@ -36,6 +36,7 @@ from deptime.ingest.replacements import (
     clean_evidence,
     expand_alias,
     init_deprecates_class,
+    inverts,
     mine,
     moved_to_package,
     same_class,
@@ -4113,6 +4114,7 @@ class DepTime:
             alts = " or ".join(
                 f"`{r.target}`" for r in replacements if r.confidence >= EXPLAIN_MIN_CONFIDENCE
             )
+            opposite = next((r.target for r in replacements if inverts(r.evidence)), None)
             return Finding(
                 **base,
                 issue="param_removed",
@@ -4127,6 +4129,9 @@ class DepTime:
                 + (
                     f" Use {alts} instead, or pin {name}<={last_with}."
                     if alts
+                    else f" `{opposite}` replaces it but means the opposite, so change the value too, or pin"
+                    f" {name}<={last_with}."
+                    if opposite
                     else f" Pin {name}<={last_with} or update the call."
                 ),
             )

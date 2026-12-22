@@ -61,6 +61,27 @@ are data: they can grow in any release.)
 
 ## [Unreleased]
 
+The upgrade report stops calling every replacement proven. "The index proves `a` -> `b`" is now kept for the same thing
+under a new name; for anything else the report names what the library says to use and quotes it, since the new name can
+take other arguments, return something else or mean the opposite. No field is added or renamed.
+
+### Changed
+- `check-upgrade`'s report and its block for coding agents say "the library names `a` -> `b`" when a `fix` has
+  `same_object: false`, as for pillow's `getsize` → `getbbox`, which returns four values and not two. The report quotes
+  the library's own words. `/deptime:fix-upgrade`, the plugin's skill and the `AGENTS.md` snippet tell the agent to
+  check such a name before using it (DT-CORE-97).
+
+### Fixed
+- An argument whose replacement means the opposite is no longer offered as a `fix` or as "use X instead": polars'
+  `missing_utf8_is_empty_string` → `empty_string_is_null` and `zero_copy_only` → `allow_copy`, scikit-learn's `C` →
+  `alpha` (`1/C`), huggingface_hub's `new_session` → `skip_if_logged_in` and `resume_download` → `force_download`,
+  pydantic's `allow_mutation` → `frozen`, `include` → `exclude` and `whole` → `each_item`, transformers'
+  `run_compressed` → `dequantize`. The new name stays in `replacements`, at confidence 0.6 with evidence that says so,
+  and the explanation says to change the value too. This is in the index, so installed releases get it at the next
+  build (DT-CORE-97).
+- numpy's `NINF` no longer gets `numpy.inf` as its replacement: the guide says `-np.inf`, and a hint can't carry the
+  sign (DT-DATA-08).
+
 ## [1.3.1] - 2026-12-19
 
 When `check_symbols` and `check_upgrade` can't tell whether a keyword still works, they now also say when an earlier

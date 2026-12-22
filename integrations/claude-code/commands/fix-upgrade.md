@@ -20,7 +20,10 @@ as it is, but if you find another use this update breaks, fix that too.
    DepTime doesn't read: run it again with `--from <old-version>` (the version given, or the one the project's files
    pin). Any other error: show it and stop.
 3. Exit code 1 means breaks. The report's "For a coding agent" block lists each one with every line it reaches:
-   - "the index proves `old` -> `new`": use `new` where the code uses `old`.
+   - "the index proves `old` -> `new`": the same thing under a new name. Use `new` where the code uses `old`.
+   - "the library names `old` -> `new`": what the library or its guide says to use instead. It can take other
+     arguments, return something else or mean the opposite, so read the break's line in the report, which quotes
+     it, and check how `new` is called at the new version before rewriting.
    - "try X": the best replacement the index found; check how X is called at the new version before rewriting.
    - No replacement: find how the new version does the same thing, in its source, release notes or migration guide,
      and rewrite the code to that, even when it takes more than a rename (a new class, a new way to build or call

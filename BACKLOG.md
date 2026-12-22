@@ -25,7 +25,7 @@ which of a project's code a dependency update breaks. Everything done before 202
   56.4 MB and the `.gz` 86.7 MB. `build-index` runs at 04:17 and 16:17 UTC, replaces the rolling `index` release and
   signs it. A build with no extraction change usually takes under 20 minutes; a `SNAPSHOT_FORMAT` bump means one cold
   build of 3 to 4.5 hours (format 31's: 3 h; format 32's: 4 h 25 min, transformers' job 3 h 33 min of it).
-- **Checks that run without anyone:** `ci` on every push (751 offline tests), and `bench` on every code change and
+- **Checks that run without anyone:** `ci` on every push (777 offline tests), and `bench` on every code change and
   every published index. `bench` fails on a benchmark drop of more than 2 points, a traceback case that passed in the
   baseline and fails now, or a false-positive rate up by more than 1, and on the published index itself (`tests/test_golden.py`, DT-QA-03): older than 48 h, a package's newest
   release on PyPI for more than 24 h without being indexed, or a Tier A package's newest release without the names
@@ -95,6 +95,27 @@ What still needs a person, about once a month:
 ## To do
 
 In order. The first line of each phase is what it delivers.
+
+**Wrong advice and claims to correct (found 2026-12-21)**
+- [x] **DT-CORE-97** (2026-12-21): "the index proves `old` -> `new`" is kept for the same object or argument; anything
+  else reads "the library names", with the library's own words. An argument that means the opposite of the old one
+  (polars' `missing_utf8_is_empty_string`, scikit-learn's `C` → `alpha`, huggingface_hub's `new_session` and
+  `resume_download`, pydantic's `allow_mutation`) stays listed at 0.6 and is never a `fix`: 31 rows, no format bump.
+  numpy's `NINF` → `inf` hint, which lost the sign, is out.
+- [x] **DT-GTM-19** (2026-12-21): the README's and the site's update and fix results say what the corrected results
+  pages say (14 of 17 failed pull requests justified; 50 of 58 fixed against 44, at half the cost).
+- [x] **DT-OSS-27** (2026-12-21): private details from other projects' code are redacted in the agent-fix diffs, and
+  a test fails on the next key or address.
+- [ ] **DT-CORE-98**: `check-upgrade` judges each call by itself: today a correct call to a function hides a broken one
+  (django 4.0's `get_random_string()`), and one bad call marks the good ones · `P1` `M`
+- [ ] **DT-CORE-99**: imports guarded by `except ImportError` or a version check don't fail the check · `P1` `M`
+- [ ] **DT-CORE-100**: in a repository with several pinned projects, an update is checked against its own project's
+  code only · `P1` `M`
+- [ ] **DT-CORE-101**: a pin file DepTime can't read (`Pipfile.lock`, `pdm.lock`, a folder with a non-ASCII name) is
+  named, not passed over as "no covered package's version changed" · `P1` `S`
+- [ ] **DT-CORE-102**: names the index can't see read `unknown`, not `missing`, in every tool: `openai.chat`,
+  `instructor.from_anthropic` (DT-DATA-51), `pydantic.JsonValue`, `aiohttp.test_utils` · `P1` `M`
+- [ ] **DT-CORE-103**: the command line refreshes its index as the MCP server does · `P1` `S`
 
 **Keywords that go into a catch-all, found by #89 (2026-12-12)**
 - [x] **DT-QA-30**: how often real code passes a keyword a function takes only through `**kwargs` (which DepTime

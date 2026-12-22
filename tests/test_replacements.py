@@ -1,10 +1,14 @@
+import pytest
+
 from deptime.ingest.replacements import (
+    INVERTED_NOTE,
     SNAPSHOT_MESSAGE_CHARS,
     Hint,
     PublicNames,
     clean_evidence,
     deprecates_argument,
     init_deprecates_class,
+    inverts,
     mine,
     moved_to_package,
     param_alternatives,
@@ -875,3 +879,27 @@ def test_a_constructors_deprecation_is_its_classs_only_when_it_is_about_the_clas
         "`FalconLinearScaling` is deprecated. Please use `FalconRotary` (pass the model config to __init__)."
     )
     assert init_deprecates_class(falcon, {"FalconLinearScaling"}, ["dim"])
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ('use "each_item" (inverse meaning, default False) instead', True),  # pydantic
+        ("Use the `allow_copy` parameter instead, which is the inverse of `zero_copy_only`.", True),  # polars
+        ("empty_string_is_null=... (note: the boolean is inverted)", True),
+        (
+            "Use `alpha` instead. Note that the new `alpha` is equivalent to `C=1/alpha`.",
+            True,
+        ),  # scikit-learn
+        ("Use `dequantize=True` instead of `run_compressed=False`.", True),  # transformers
+        ("Use `drop=True` instead of `remove=True`.", False),
+        ("Use `grid_finder.get_transform().inverted()` instead.", False),  # matplotlib: a method's name
+        ("`descending` is deprecated. Use `reverse` instead.", False),
+        ("Pass `reverse=True`.", False),
+        (INVERTED_NOTE, True),
+        (None, False),
+    ],
+)
+def test_text_that_says_the_replacement_means_the_opposite(text, expected):
+    """DT-CORE-97"""
+    assert inverts(text) is expected

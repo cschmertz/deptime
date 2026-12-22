@@ -23,6 +23,7 @@ from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
 
 from deptime import snippet
+from deptime.ingest.replacements import inverts
 from deptime.models import (
     CheckSymbolsResult,
     DependencyChange,
@@ -538,7 +539,22 @@ def _where(locs: list[UseLocation]) -> str:
     return shown + (f" and {more} more" if more > 0 else "")
 
 
-def _break_line(b: UpgradeBreak, at: str) -> str:
+MAX_QUOTE = 200
+_SOURCE_URL = re.compile(r"\s*\(https://\S+\)$")  # a curated hint's page: the JSON has it
+
+
+def _said(text: str | None) -> str:
+    """What the library or its guide says about a replacement, quoted on one line, or ""."""
+    said = _SOURCE_URL.sub("", " ".join((text or "").replace("`", "").split()))
+    if len(said) > MAX_QUOTE:
+        said = said[:MAX_QUOTE].rsplit(" ", 1)[0] + " …"
+    said = said.removesuffix(".")  # the sentence around it ends with one
+    return f': "{_md(said)}"' if said else ""
+
+
+def _break_line(b: UpgradeBreak, at: str, quote: bool = True) -> str:
+    """One break. A `fix` is a swap ("Fix: a → b") only when it is the same object or argument; otherwise it is what
+    the library names instead, with its own words, which can say what else changes (DT-CORE-97)."""
     use = _code(f"{b.path}({b.kwarg}=)" if b.kind == "rejected_kwarg" else b.path)
     reason = {
         "missing": f"missing at {at}",
@@ -552,11 +568,16 @@ def _break_line(b: UpgradeBreak, at: str) -> str:
             parts.append(f"Last in {f.last_version_with}, gone in {f.first_version_without}.")
         elif f.first_version_with and f.last_version_without:
             parts.append(f"Added in {f.first_version_with}.")
-        if f.fix is not None:
+        if f.fix is not None and f.fix.same_object:
             parts.append(f"Fix: {_code(f.fix.old)} → {_code(f.fix.new)} ({f.fix.source}).")
+        elif f.fix is not None:
+            said = _said(f.fix.evidence) if quote else ""
+            parts.append(f"Use {_code(f.fix.new)} instead ({f.fix.source}){said}.")
         elif f.replacements:
             r = f.replacements[0]
             parts.append(f"Try {_code(r.target)} ({r.source}, confidence {r.confidence:.2f}).")
+            if inverts(r.evidence):
+                parts.append("It means the opposite, so change the value too.")
     elif b.kind == "missing" and "; try " in b.explanation:
         parts.append(f"Try {_code(b.explanation.split('; try ', 1)[1].rstrip(').'))}.")
     if b.locations:
@@ -590,10 +611,15 @@ def _member_fix(b: UpgradeBreak) -> tuple[str, str] | None:
     if f is None:
         return None
     if f.fix is not None:
-        return f.fix.new, "proven"
+        return f.fix.new, "proven" if f.fix.same_object else "replaced"
     if f.replacements:
         return f.replacements[0].target, "try"
     return None
+
+
+# How sure the hand-off is of a replacement. Only the same object or argument is "proven": anything else is what the
+# library names instead, which can take other arguments, return something else or mean the opposite (DT-CORE-97).
+_VERBS = {"proven": "the index proves", "replaced": "the library names", "try": "try"}
 
 
 _PLAIN = re.compile(r"[^\w.,=() /-]")
@@ -606,8 +632,8 @@ def _plain(text: str) -> str:
 
 
 def _handoff(result: UpgradeCheckResult) -> list[str]:
-    """The block an agent can act on (DT-GTM-07): each confirmed break with every line it reaches and the index's
-    proven fix or best replacement, as plain names. The model writes the fix; DepTime has decided what is broken."""
+    """The block an agent can act on (DT-GTM-07): each confirmed break with every line it reaches and its fix or
+    best replacement, as plain names. The model writes the fix; DepTime has decided what is broken."""
     items: list[str] = []
     for p in result.checked:
         at = p.resolved_version or p.change.to_version or ""
@@ -624,14 +650,16 @@ def _handoff(result: UpgradeCheckResult) -> list[str]:
             step = f"{_plain(use)}: {_plain(what)} in {p.change.package} {_plain(at)}"
             f = b.finding
             if f is not None and f.fix is not None:
-                step += f"; the index proves {_plain(f.fix.old)} -> {_plain(f.fix.new)}"
+                verb = _VERBS["proven" if f.fix.same_object else "replaced"]
+                step += f"; {verb} {_plain(f.fix.old)} -> {_plain(f.fix.new)}"
             elif f is not None and f.replacements:
                 step += f"; try {_plain(f.replacements[0].target)}"
+                if inverts(f.replacements[0].evidence):
+                    step += " (it means the opposite, so change the value too)"
             for u in under:
                 if (member := _member_fix(u)) is not None:
                     new, how = member
-                    verb = "the index proves" if how == "proven" else "try"
-                    step += f"; {verb} {_plain(u.path)} -> {_plain(new)}"
+                    step += f"; {_VERBS[how]} {_plain(u.path)} -> {_plain(new)}"
             seen = dict.fromkeys(f"{_plain(loc.file)}:{loc.line}" for loc in locs)  # a line once, in order
             where = ", ".join(seen) or "(no line recorded)"
             items.append(f"- {where}: {step}")
@@ -666,6 +694,14 @@ def _handoff(result: UpgradeCheckResult) -> list[str]:
                 "DepTime confirmed these uses break with this update (failing at the new version, not at the old).",
                 "Fix these lines. Where no replacement is given, find how the new version does the same thing (its"
                 " source, release notes or migration guide) and rewrite the code to it.",
+                *(
+                    [
+                        'Where it says "the library names", check how the new name is called and what it returns'
+                        " before you use it: it isn't always a straight swap."
+                    ]
+                    if any(_VERBS["replaced"] in line for line in shown)
+                    else []
+                ),
                 *shown,
             ]
             if shown
@@ -743,7 +779,7 @@ def to_markdown(result: UpgradeCheckResult) -> str:
                         _code(u.path)
                         + (
                             f" (use {_code(m[0])})"
-                            if (m := _member_fix(u)) and m[1] == "proven"
+                            if (m := _member_fix(u)) and m[1] != "try"
                             else f" (try {_code(m[0])})"
                             if m
                             else ""
@@ -845,7 +881,7 @@ def to_annotations(result: UpgradeCheckResult, prefix: str = "") -> str:
             lines.append(_annotation("warning", None, prefix, title, message))
         for b in p.breaks:
             title = f"DepTime: {c.package} {c.from_version} → {c.to_version} breaks {b.path}"
-            message = _break_line(b, at).removeprefix("- ").split(" At `", 1)[0].replace("`", "")
+            message = _break_line(b, at, quote=False).removeprefix("- ").split(" At `", 1)[0].replace("`", "")
             lines += [_annotation("error", loc, prefix, title, message) for loc in b.locations]
         for x in p.notices:
             if x.status == "deprecated" and x.new:

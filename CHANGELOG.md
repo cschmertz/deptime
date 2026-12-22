@@ -86,6 +86,16 @@ are data: they can grow in any release.)
   release it read when it doesn't have `to_version`, and refuses a date that doesn't exist; `sklearn` or `PIL` passed
   as the package names the distribution to ask for; `conda list` output is read; an error cut off by the length limit
   says so; a package a whole `pip freeze` doesn't list isn't blamed; `_pytest` paths are found.
+- **The upgrade check tells apart names in different functions** (DT-CORE-109). A list called `out` in one function is no
+  longer taken for the DataFrame another function calls that. It also reads type hints (`def f(df: pd.DataFrame)`),
+  annotated assignments and `:=`, and files git tracks in folders called `env`, `build` or `dist`. A
+  `from package import *` is listed as not read.
+- **A shorter upgrade report** (DT-CORE-110): keywords that go through `**kwargs` the same way at both versions are counted
+  on one line instead of listed one by one (each is still in the JSON, with the new `same_before`). An argument that
+  became required is no longer called "gone", and "No breaks found" isn't said when the project's own module has the
+  package's name.
+- A setting that isn't a number (`DEPTIME_INDEX_MAX_AGE_HOURS=1d`) stops with a message and exit code 2, not a traceback
+  and the exit code for a break. `deptime explain --file` names a file it can't read (DT-CORE-109).
 
 ### Security
 - A file in a covered package whose name isn't a module name, such as a sentence written for a model to read, no longer

@@ -1438,7 +1438,8 @@ def test_a_package_only_the_index_lists_is_checked_under_its_own_import_name(sto
 
 def test_a_keyword_only_a_catch_all_takes_is_listed_use_by_use_and_never_fails():
     """DT-CORE-94: each keyword DepTime can't check (only `**kwargs` takes it) is its own `unknown` notice, with the
-    lines that pass it, in the report and the agent's block; a deprecated one stays a deprecation."""
+    lines that pass it; a deprecated one stays a deprecation. The report and the agent's block list the ones something
+    shows a change for (`autoload`, no longer warned about) and count the rest (DT-CORE-110)."""
     from tests.test_query import _catch_all
 
     dt = _catch_all()
@@ -1464,11 +1465,12 @@ def test_a_keyword_only_a_catch_all_takes_is_listed_use_by_use_and_never_fails()
     report = to_markdown(res)
     assert "**No breaks found**" in report
     assert (
-        "- `sqa.create_engine(encoding=)`: the signature at 2.0.0 doesn't name encoding and takes it through"
-        " \\*\\*kwargs, so whether it still works is decided when the code runs. At `a.py:3`." in report
+        "- `sqa.Table(autoload=)`: the signature at 2.0.0 doesn't name autoload and takes it through"
+        " \\*\\*kwargs, so whether it still works is decided when the code runs." in report
     )
+    assert "the same way, so nothing shows a change: `sqa.create_engine(encoding=)`." in report
     hand = report.split("For a coding agent", 1)[1]
-    assert "- a.py:3: sqa.create_engine(encoding=) in sqa 2.0.0" in hand
+    assert "encoding" not in hand
     assert "- b.py:4: sqa.Table(autoload=) in sqa 2.0.0" in hand
 
 

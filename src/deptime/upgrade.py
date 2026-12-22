@@ -16,6 +16,7 @@ import re
 import warnings
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 
 from packaging.utils import canonicalize_name
@@ -45,20 +46,16 @@ SKIP_DIRS = {
     ".svn",
     ".tox",
     ".nox",
-    ".venv",
-    "venv",
-    "env",
-    ".env",
     "node_modules",
     "site-packages",
     "__pycache__",
-    "build",
-    "dist",
     ".eggs",
     ".mypy_cache",
     ".pytest_cache",
     ".ruff_cache",
 }
+# Left out unless git tracks the file (DT-CORE-109): then it is the project's own code, whatever its folder's name.
+OUTPUT_DIRS = {".venv", "venv", ".env", "build", "dist"}
 
 
 # ------------------------------------------------------------------------------------------------- reading the code
@@ -66,20 +63,45 @@ def project_files(root: Path) -> list[str]:
     """The project's Python files, relative to `root`: what git tracks or would track (so `.gitignore` applies), else
     a walk that leaves out virtual environments, build output and caches."""
     try:
-        listed = programs.git(
-            root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.py"
-        )
-        files = [f for f in listed.decode("utf-8", "replace").split("\0") if f]
-        return sorted(f for f in files if (root / f).is_file() and not SKIP_DIRS & set(Path(f).parts[:-1]))
+        found = set()
+        for tracked, which in ((True, ("--cached",)), (False, ("--others", "--exclude-standard"))):
+            listed = programs.git(root, "ls-files", "-z", *which, "--", "*.py").decode("utf-8", "replace")
+            found |= {
+                f
+                for f in listed.split("\0")
+                if f and not _left_out(root, Path(f).parts[:-1], tracked) and (root / f).is_file()
+            }
+        return sorted(found)
     except OSError:
         pass
     found = []
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS and not d.startswith("."))
+        above = Path(dirpath).relative_to(root).parts
+        dirnames[:] = sorted(
+            d for d in dirnames if not d.startswith(".") and not _left_out(root, (*above, d), tracked=False)
+        )
         for name in filenames:
             if name.endswith(".py"):
                 found.append((Path(dirpath) / name).relative_to(root).as_posix())
     return sorted(found)
+
+
+def _left_out(root: Path, folders: tuple[str, ...], tracked: bool) -> bool:
+    """Whether a file under these folders of the project isn't its own code: an installed package, a cache, a virtual
+    environment or build output."""
+    for i, name in enumerate(folders):
+        if name in SKIP_DIRS or (name in OUTPUT_DIRS and not tracked):
+            return True
+        if name == "build" and (nested := folders[i + 1 : i + 2]) and nested[0].startswith(("lib", "bdist.")):
+            return True  # setuptools' copy of the code, when someone committed it
+        if name in {"env", *OUTPUT_DIRS} and _is_environment(root.joinpath(*folders[: i + 1])):
+            return True
+    return False
+
+
+@lru_cache(maxsize=1024)
+def _is_environment(folder: Path) -> bool:
+    return (folder / "pyvenv.cfg").is_file() or (folder / "conda-meta").is_dir()
 
 
 def read_code(root: Path, files: Iterable[str]) -> dict[str, str]:
@@ -126,6 +148,7 @@ class _Read:
 
     sites: list[tuple[str, snippet.Site]] = field(default_factory=list)
     files: set[str] = field(default_factory=set)
+    stars: dict[str, list[UseLocation]] = field(default_factory=dict)  # module -> where `import *` reads it
 
     @property
     def uses(self) -> snippet.Uses:
@@ -133,6 +156,8 @@ class _Read:
 
     def merge(self, rel: str, found: snippet.Uses) -> None:
         self.sites += [(rel, site) for site in found.sites]
+        for module, line in found.stars:
+            self.stars.setdefault(module, []).append(UseLocation(file=rel, line=line))
         if found.sites:
             self.files.add(rel)
 
@@ -521,6 +546,9 @@ def _check_package(
     )
     if at_to.resolved_version is None or not paths:
         return upgrade, 0
+    for module, where in read.stars.items():
+        detail = f"`from {module} import *`: the names it brings aren't read, so a break in one isn't seen"
+        upgrade.notices.append(UpgradeNotice(path=module, status="unknown", detail=detail, locations=where))
     if before and dt.store.resolve_version(name, before)[0] is None:
         extra = f"{before} is older than the earliest indexed release, so uses that fail there too aren't set apart."
         upgrade.note = " ".join(n for n in (upgrade.note, extra) if n)
@@ -598,6 +626,11 @@ def _check_package(
                     quote = untrusted_text(message, max(MAX_CHARS - len(detail) - len(' ("")'), 1))
                     detail += f' ("{quote}")'
             passing = (x for a in asked if kwarg in a.at_to.unchecked_kwargs for x in a.sites)
+            same_before = gone is None and all(
+                a.at_from is not None and kwarg in a.at_from.unchecked_kwargs
+                for a in asked
+                if kwarg in a.at_to.unchecked_kwargs
+            )
             upgrade.notices.append(
                 UpgradeNotice(
                     path=r.path,
@@ -605,6 +638,7 @@ def _check_package(
                     kwarg=kwarg,
                     detail=detail,
                     locations=_locations(passing),
+                    same_before=same_before,
                 )
             )
         deprecated: dict[tuple[str, bool], list[tuple[str, snippet.Site]]] = {}
@@ -697,10 +731,14 @@ def _break_line(b: UpgradeBreak, at: str, quote: bool = True) -> str:
         "rejected_kwarg": f"the keyword isn't accepted at {at}",
         "missing_args": f"requires {', '.join(_code(a) for a in b.missing_args)} at {at}, which these calls don't pass",
     }.get(b.kind) or _md(b.explanation.replace("`", ""))
-    parts = [f"- {use}: {reason}."]
+    parts = [f"- {use}: {reason.rstrip('.')}."]
     f = b.finding
     if f is not None:
-        if f.first_version_without and f.last_version_with:
+        if b.kind == "missing_args" and f.last_version_with:
+            parts.append(
+                f"Not required up to {f.last_version_with}, required from {f.first_version_without}."
+            )
+        elif f.first_version_without and f.last_version_with:
             parts.append(f"Last in {f.last_version_with}, gone in {f.first_version_without}.")
         elif f.first_version_with and f.last_version_without:
             parts.append(f"Added in {f.first_version_with}.")
@@ -811,7 +849,7 @@ def _handoff(result: UpgradeCheckResult) -> list[str]:
             f"{_plain(_use(x))} in {p.change.package} {_plain(p.resolved_version or p.change.to_version or '')}"
             for p in result.checked
             for x in p.notices
-            if x.status == status
+            if x.status == status and not x.same_before
         ]
 
     unsure, caught = listed("unknown"), listed("caught")
@@ -884,14 +922,15 @@ def _headline(result: UpgradeCheckResult) -> list[str]:
     """The verdict, then each update that wasn't checked and why (DT-CORE-79, DT-CORE-80): "No breaks found" only
     ever names updates that were checked."""
     n = result.breaks
+    answered = [p for p in result.checked if p.resolved_version is not None]
     checked = ", ".join(
         _update(p.change) + (f" (checked up to {_md(p.resolved_version)})" if p.newer_than_index else "")
-        for p in result.checked
+        for p in answered
     )
     lines = []
     if n:
         lines += [f"**{n} break{'' if n == 1 else 's'} found** in this project's code: {checked}.", ""]
-    elif result.checked:
+    elif answered:
         lines += [f"**No breaks found** in this project's code: {checked}.", ""]
     if caught := len({(loc.file, loc.line) for x in _caught(result) for loc in x.locations}):
         lines += [
@@ -899,6 +938,9 @@ def _headline(result: UpgradeCheckResult) -> list[str]:
             " failure and goes on without it, so look at what you lose (listed below).",
             "",
         ]
+    for p in result.checked:  # the project's own module has the package's name (DT-CORE-109)
+        if p.resolved_version is None:
+            lines += [f"**Not checked:** {_update(p.change)}. {_md(p.note)}", ""]
     for c in result.not_indexed:
         lines += [f"**Not checked:** {_update(c)}. {_md(c.note)}", ""]
     if result.pins_unread:
@@ -932,6 +974,8 @@ def _headline(result: UpgradeCheckResult) -> list[str]:
 def to_markdown(result: UpgradeCheckResult) -> str:
     lines = ["## DepTime upgrade check", "", *_headline(result)]
     for p in result.checked:
+        if p.resolved_version is None:
+            continue  # named at the top, with why
         c = p.change
         head = f"### {c.package} {c.from_version} → {c.to_version}"
         lines += [head, ""]
@@ -989,10 +1033,11 @@ def to_markdown(result: UpgradeCheckResult) -> str:
             (
                 "unknown",
                 "DepTime can't tell, so check these yourself (never fails the check)",
-                lambda x: True,
+                lambda x: not x.same_before,
                 False,
             ),
         ]
+        same = [x for x in p.notices if x.same_before]
         for status, title, keep, shown in groups:
             items = [x for x in p.notices if x.status == status and keep(x)]
             if not items:
@@ -1005,6 +1050,14 @@ def to_markdown(result: UpgradeCheckResult) -> str:
                 stop = "" if not detail or detail[-1] in ".!?" else "."
                 lines.append(f"- {_code(_use(x))}{since}: {detail}{stop}{at}")
             lines += [""] if shown else ["", "</details>", ""]
+        if same:
+            uses = [_code(_use(x)) for x in same]
+            more = f" and {len(uses) - MAX_LOCATIONS_SHOWN} more" if len(uses) > MAX_LOCATIONS_SHOWN else ""
+            lines += [
+                f"{len(same)} keyword{' goes' if len(same) == 1 else 's go'} through `**kwargs` at both versions the"
+                f" same way, so nothing shows a change: {', '.join(uses[:MAX_LOCATIONS_SHOWN])}{more}.",
+                "",
+            ]
         if p.note:
             lines += [_md(p.note), ""]
     if result.not_covered:

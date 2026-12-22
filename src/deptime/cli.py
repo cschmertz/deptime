@@ -25,7 +25,7 @@ from pathlib import Path
 
 from packaging.utils import canonicalize_name
 
-from deptime.config import Coverage, Settings, load_coverage
+from deptime.config import Coverage, Settings, SettingsError, load_coverage
 from deptime.index.store import IndexStore
 from deptime.models import DependencyChange, SymbolQuery
 from deptime.query import DepTime
@@ -131,9 +131,13 @@ def _installed_pin(item: str) -> tuple[str, str]:
 def cmd_explain(args: argparse.Namespace, settings: Settings) -> int:
     from deptime.lockfiles import decode
 
-    text = decode(Path(args.file).read_bytes() if args.file else sys.stdin.buffer.read())
+    try:
+        text = decode(Path(args.file).read_bytes() if args.file else sys.stdin.buffer.read())
+        freeze = decode(Path(args.freeze).read_bytes()) if args.freeze else None
+    except OSError as exc:
+        _err(f"deptime: can't read {exc.filename}: {exc.strerror}")
+        return 2
     installed = dict(args.installed)
-    freeze = decode(Path(args.freeze).read_bytes()) if args.freeze else None
     _print(_dt(settings).explain_error(text, installed or None, freeze, args.min_confidence))
     return 0
 
@@ -543,7 +547,12 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(func=cmd_serve)
 
     args = parser.parse_args(argv)
-    return args.func(args, Settings.from_env())
+    try:
+        settings = Settings.from_env()
+    except SettingsError as exc:  # never exit 1, which `check-upgrade` keeps for a break (DT-CORE-109)
+        _err(f"deptime: {exc}")
+        return 2
+    return args.func(args, settings)
 
 
 if __name__ == "__main__":

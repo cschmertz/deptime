@@ -6,7 +6,7 @@ branding:
   color: blue
 
 # DT-GTM-06. Runs `deptime check-upgrade` against the pull request's base: it reads the version changes from uv.lock,
-# poetry.lock, requirements*.txt or pyproject.toml, checks every use of each changed package DepTime covers, writes the
+# poetry.lock, requirements*.txt or pyproject.toml, checks the uses of each changed package DepTime covers, writes the
 # report to the job summary with an annotation on each broken line, and fails only on a confirmed break. It needs only
 # `contents: read`, so it works on Dependabot's pull requests, which get a read-only token and no secrets. To post the
 # report as a comment, see docs/github-action.md: a separate workflow_run job, never pull_request_target.

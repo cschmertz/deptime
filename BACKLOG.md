@@ -150,6 +150,14 @@ In order. The first line of each phase is what it delivers.
   read for each end and refuses an impossible date; an import name passed as `package` names the distribution; `conda
   list` output is read; a whole `pip freeze` rules out a package it doesn't list.
 
+- [x] **DT-CORE-109**: the upgrade check reads names in their own scope and type hints (`df: pd.DataFrame`), lists a
+  star import as not read, reads tracked files in folders called `env`, `build` or `dist`, and exits 2 on a setting it
+  can't use. On 315 labelled updates no verdict changes (numbers in the commit).
+- [x] **DT-CORE-110**: its report counts a keyword `**kwargs` takes at both versions on one line instead of listing it,
+  says "required from" and not "gone in" for an argument, and never "No breaks found" when nothing was read.
+- [ ] **DT-CORE-111** (held until a wrong or missed answer is reported): objects kept on `self.x`, and one positional
+  argument too many on an instance (`df.sort_index(0)`).
+
 **Keywords that go into a catch-all, found by #89 (2026-12-12)**
 - [x] **DT-QA-30**: how often real code passes a keyword a function takes only through `**kwargs` (which DepTime
   counts as accepted), what that hides, and what a "can't tell" answer or a "warning gone" rule would change;

@@ -524,6 +524,11 @@ class UpgradeNotice(BaseModel):
         " `**kwargs` at to_version (check_symbols' `unchecked_kwargs`, DT-CORE-94). For caught and guarded: the keyword that isn't"
         " accepted. `locations` are the calls that pass it.",
     )
+    same_before: bool = Field(
+        default=False,
+        description="For unknown with a `kwarg`: True when from_version takes the keyword through `**kwargs` too, so"
+        " nothing the index has shows a change. The report counts these instead of listing them.",
+    )
     locations: list[UseLocation] = Field(default_factory=list)
 
 

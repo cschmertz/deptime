@@ -2,8 +2,9 @@
 
 Read with `ast`, never run. What counts: the package's modules and names it imports, the attribute chains it reads
 off them (`np.linalg.norm`), the keyword arguments of each call to one (`httpx.Client(timeout=5)`), and the attributes
-it reads off an object it builds by calling one (`client = httpx.Client()` then `client.get(...)`), which only count
-once the index shows the call builds a class (`query.py`).
+it reads off an object it builds by calling one (`client = httpx.Client()` then `client.get(...)`) or annotates as one
+(`def f(client: httpx.Client)`), which only count once the index shows the path is a class (`query.py`). A name stands
+for something in its own scope only (DT-CORE-109).
 
 Each use also says what guards it (DT-CORE-99): a `try` that catches its failure by name, the fallback such a `try` runs
 instead, or a test of the package's version or of what it has. `upgrade.py` decides what a guard excuses, since that
@@ -81,6 +82,8 @@ class Site:
 @dataclass
 class Uses:
     sites: list[Site] = field(default_factory=list)
+    # `from <module> import *`, with its line: the names it brings aren't read (DT-CORE-109).
+    stars: list[tuple[str, int]] = field(default_factory=list)
 
     @property
     def paths(self) -> dict[str, list[str]]:
@@ -213,6 +216,45 @@ def _constants(body: Iterable[ast.stmt]) -> set[str]:
     }
 
 
+def _targets(node: ast.AST | None) -> set[str]:
+    """The names an assignment target binds: `a`, `(a, *b)`; not `a.b` or `a[0]`."""
+    if isinstance(node, ast.Name):
+        return {node.id}
+    if isinstance(node, ast.Tuple | ast.List):
+        return set().union(*map(_targets, node.elts))
+    return _targets(node.value) if isinstance(node, ast.Starred) else set()
+
+
+_COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+
+
+def _own_names(body: Iterable[ast.AST]) -> tuple[set[str], set[str]]:
+    """(the names a function or class body binds in its own scope, those it says are another scope's)."""
+    bound: set[str] = set()
+    declared: set[str] = set()
+    stack = [(n, False) for n in body]
+    while stack:
+        node, inner = stack.pop()  # inner: in a comprehension, where only `:=` binds outside it
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            bound.add(node.name)
+            continue
+        if isinstance(node, ast.Lambda):
+            continue
+        if isinstance(node, ast.Global | ast.Nonlocal):
+            declared |= set(node.names)
+        elif isinstance(node, ast.Import | ast.ImportFrom):
+            bound |= {a.asname or a.name.split(".")[0] for a in node.names}
+        elif isinstance(node, ast.NamedExpr):
+            bound |= _targets(node.target)
+        elif isinstance(node, ast.Name) and not inner and not isinstance(node.ctx, ast.Load):
+            bound.add(node.id)
+        elif isinstance(node, ast.ExceptHandler | ast.MatchAs | ast.MatchStar) and node.name:
+            bound.add(node.name)
+        inner = inner or isinstance(node, _COMPREHENSIONS)
+        stack += [(child, inner) for child in ast.iter_child_nodes(node)]
+    return bound - declared, declared
+
+
 class _Reader(ast.NodeVisitor):
     def __init__(self, roots: tuple[str, ...], package: str | None = None) -> None:
         self.roots = roots
@@ -223,7 +265,38 @@ class _Reader(ast.NodeVisitor):
         self.guards: tuple[Guard, ...] = ()
         self.attempts: tuple[Attempt, ...] = ()
         self.in_function = False
+        # In a class body, what the names it binds were outside it, which is what its methods see (DT-CORE-109).
+        self.outside: tuple[_Names, _Names, dict[str, Guard]] | None = None
         self.uses = Uses()
+
+    # ---------------------------------------------------------------------------------- what a name stands for
+    def _forget(self, *names: str) -> None:
+        """These names are something else from here on."""
+        for name in names:
+            for known in (self.bound, self.built, self.flags):
+                known.pop(name, None)
+
+    def _state(self) -> tuple[_Names, _Names, dict[str, Guard]]:
+        return dict(self.bound), dict(self.built), dict(self.flags)
+
+    @contextmanager
+    def _scope(self, own: set[str], shared: set[str] = frozenset(), function: bool = True) -> Iterator[None]:
+        """Code whose names `own` are its own (DT-CORE-109): a list called `out` in one function isn't the DataFrame
+        another one calls that. A name it declares `global` or `nonlocal` (`shared`) goes on outside it."""
+        before, outside = self._state(), self.outside
+        if function and outside is not None:  # a method doesn't see the names of its class's body
+            self.bound, self.built, self.flags = map(dict, outside)
+            self.outside = None
+        self._forget(*own)
+        yield
+        after = self._state()
+        self.bound, self.built, self.flags = before
+        self.outside = outside
+        for name in shared:
+            self._forget(name)
+            for known, new in zip((self.bound, self.built, self.flags), after, strict=True):
+                if name in new:
+                    known[name] = new[name]
 
     # ------------------------------------------------------------------------------------------- recording uses
     def _use(self, key: Key, node: ast.stmt | ast.expr, how, bound: tuple[Guard, ...] = ()) -> None:
@@ -248,6 +321,11 @@ class _Reader(ast.NodeVisitor):
     def visit_Import(self, node: ast.Import) -> None:
         for a in node.names:
             if not _within(a.name, self.roots):
+                first = a.name.split(".")[0]
+                if a.asname or not _toward(
+                    first, self.roots
+                ):  # `import google.auth` leaves `google` as it is
+                    self._forget(a.asname or first)
                 continue
             self._use(a.name, node, "module")
             path = a.name if a.asname else a.name.split(".")[0]
@@ -255,6 +333,7 @@ class _Reader(ast.NodeVisitor):
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
         if node.level or not node.module:
+            self._forget(*(a.asname or a.name for a in node.names))
             return
         if _within(node.module, self.roots):
             # The module itself is a use too: `from langchain.llms import OpenAI` fails when `langchain.llms` is gone,
@@ -262,10 +341,13 @@ class _Reader(ast.NodeVisitor):
             self._use(node.module, node, "module")
         for a in node.names:
             if a.name == "*":
+                if _within(node.module, self.roots):
+                    self.uses.stars.append((node.module, node.lineno))
                 continue
             path = f"{node.module}.{a.name}"
             # `from google import genai` imports the package `google.genai` from a namespace it doesn't own.
             if not _within(path, self.roots):
+                self._forget(a.asname or a.name)
                 continue
             self._use(path, node, "import")
             self.bound[a.asname or a.name] = (self._ref(path),)
@@ -294,20 +376,89 @@ class _Reader(ast.NodeVisitor):
 
     def visit_Assign(self, node: ast.Assign) -> None:
         self.generic_visit(node)
-        built = self._own(node.value.func) if isinstance(node.value, ast.Call) else ()
-        named = self._paths(node.value)
-        asked = self._asks(node.value)
-        for target in node.targets:
+        self._assign(node.targets, node.value)
+
+    def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
+        self.generic_visit(node)
+        if node.value is None:  # `client: httpx.Client` alone binds nothing
+            return
+        self._assign([node.target], node.value)
+        if isinstance(node.target, ast.Name) and node.target.id not in self.built:
+            self._annotated(node.target.id, node.annotation)
+
+    def _annotated(self, name: str, annotation: ast.expr | None) -> None:
+        """A name the code says is one of the package's objects: `def check(client: httpx.Client)`."""
+        kind = annotation
+        if isinstance(kind, ast.Constant) and isinstance(kind.value, str):
+            try:
+                kind = ast.parse(kind.value, mode="eval").body
+            except (SyntaxError, ValueError):
+                return
+        if isinstance(kind, ast.Subscript) and _name_of(kind.value) == "Optional":
+            kind = kind.slice
+        elif isinstance(kind, ast.BinOp) and isinstance(kind.op, ast.BitOr):
+            sides = [
+                s for s in (kind.left, kind.right) if not (isinstance(s, ast.Constant) and s.value is None)
+            ]
+            kind = sides[0] if len(sides) == 1 else None
+        if isinstance(kind, ast.Name | ast.Attribute) and (refs := self._own(kind)):
+            self.built[name] = tuple(self._ref(r.path, r.guards) for r in refs)
+
+    def visit_NamedExpr(self, node: ast.NamedExpr) -> None:
+        self.generic_visit(node)
+        self._assign([node.target], node.value)
+
+    def _assign(self, targets: list[ast.expr], value: ast.expr) -> None:
+        built = self._own(value.func) if isinstance(value, ast.Call) else ()
+        named = self._paths(value)
+        asked = self._asks(value)
+        for target in targets:
+            self._forget(*_targets(target))
             if isinstance(target, ast.Name):
-                self.bound.pop(target.id, None)
-                self.built.pop(target.id, None)
-                self.flags.pop(target.id, None)
                 if built:
                     self.built[target.id] = tuple(self._ref(r.path, r.guards) for r in built)
                 elif named:  # an alias: `Client = httpx.Client`
                     self.bound[target.id] = tuple(self._ref(r.path, r.guards) for r in named)
                 if asked is not None:
                     self.flags[target.id] = asked  # `PYDANTIC_V2 = pydantic.VERSION.startswith("2.")`
+
+    def visit_Delete(self, node: ast.Delete) -> None:
+        self.generic_visit(node)
+        self._forget(*(name for t in node.targets for name in _targets(t)))
+
+    def visit_For(self, node: ast.For | ast.AsyncFor) -> None:
+        self.visit(node.iter)
+        self.visit(node.target)
+        self._forget(*_targets(node.target))
+        self._block(node.body)
+        self._block(node.orelse)
+
+    visit_AsyncFor = visit_For
+
+    def visit_MatchAs(self, node: ast.MatchAs | ast.MatchStar) -> None:
+        self.generic_visit(node)
+        if node.name:
+            self._forget(node.name)
+
+    visit_MatchStar = visit_MatchAs
+
+    def _comprehension(self, node: ast.ListComp | ast.SetComp | ast.DictComp | ast.GeneratorExp) -> None:
+        self.visit(node.generators[0].iter)  # read outside it: `[c for c in c.items()]`
+        own = {name for g in node.generators for name in _targets(g.target)}
+        before = self._state()
+        self._forget(*own)
+        for i, g in enumerate(node.generators):
+            for part in ([g.iter] if i else []) + [g.target, *g.ifs]:
+                self.visit(part)
+        for part in (node.key, node.value) if isinstance(node, ast.DictComp) else (node.elt,):
+            self.visit(part)
+        for known, old in zip((self.bound, self.built, self.flags), before, strict=True):
+            for name in own:
+                known.pop(name, None)
+                if name in old:
+                    known[name] = old[name]
+
+    visit_ListComp = visit_SetComp = visit_DictComp = visit_GeneratorExp = _comprehension
 
     def visit_Call(self, node: ast.Call) -> None:
         func = node.func
@@ -398,6 +549,8 @@ class _Reader(ast.NodeVisitor):
             self.bound, self.built = dict(after[0]), dict(after[1])
             if h.type is not None:
                 self.visit(h.type)
+            if h.name:
+                self._forget(h.name)
             uses = len(self.uses.sites)
             with self._under(Guard("fallback", attempt, frozenset(names)) if names else None):
                 self._block(h.body)
@@ -418,12 +571,13 @@ class _Reader(ast.NodeVisitor):
         suppressed: set[str] = set()
         for item in node.items:
             call = item.context_expr
+            self.visit(item)
+            self._forget(*_targets(item.optional_vars))
             if isinstance(call, ast.Call):
                 if isinstance(item.optional_vars, ast.Name) and (built := self._own(call.func)):
                     self.built[item.optional_vars.id] = tuple(self._ref(r.path, r.guards) for r in built)
                 if _name_of(call.func) == "suppress":
                     suppressed |= {name for a in call.args for name in _catches(a, node.body)}
-            self.visit(item)
         if suppressed:
             self._attempt(node.body, suppressed)
         else:
@@ -434,10 +588,6 @@ class _Reader(ast.NodeVisitor):
     def visit_If(self, node: ast.If) -> None:
         self.visit(node.test)
         then, other = self._branches(node)
-        if then is None and other is None:
-            self._block(node.body)
-            self._block(node.orelse)
-            return
         start = self._names()
         with self._under(then):
             self._block(node.body)
@@ -464,14 +614,24 @@ class _Reader(ast.NodeVisitor):
         if node.returns is not None:
             self.visit(node.returns)
         skipped = next((g for d in node.decorator_list if (g := self._skips(d)) is not None), None)
-        with self._later(), self._under(skipped):
+        self._forget(node.name)
+        own, shared = _own_names(node.body)
+        a = node.args
+        with self._later(), self._scope(own | self._parameters(a), shared), self._under(skipped):
+            for arg in (*a.posonlyargs, *a.args, *a.kwonlyargs):
+                self._annotated(arg.arg, arg.annotation)
             self._block(node.body)
 
     visit_AsyncFunctionDef = visit_FunctionDef
 
+    @staticmethod
+    def _parameters(args: ast.arguments) -> set[str]:
+        every = (*args.posonlyargs, *args.args, args.vararg, *args.kwonlyargs, args.kwarg)
+        return {a.arg for a in every if a is not None}
+
     def visit_Lambda(self, node: ast.Lambda) -> None:
         self.visit(node.args)
-        with self._later():
+        with self._later(), self._scope(self._parameters(node.args)):
             self.visit(node.body)
 
     @contextmanager
@@ -485,8 +645,12 @@ class _Reader(ast.NodeVisitor):
 
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
         skipped = next((g for d in node.decorator_list if (g := self._skips(d)) is not None), None)
-        with self._under(skipped):
+        _, shared = _own_names(node.body)
+        state = self._state()
+        with self._under(skipped), self._scope(set(), shared, function=False):
+            self.outside = state
             self.generic_visit(node)
+        self._forget(node.name)
 
     def _skips(self, decorator: ast.expr) -> Guard | None:
         if isinstance(decorator, ast.Call) and "skip" in _name_of(decorator.func).lower():

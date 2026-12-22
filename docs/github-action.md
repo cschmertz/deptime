@@ -32,8 +32,8 @@ jobs:
 3. Reads the version changes between the pull request's base commit and its head, from `uv.lock`, `poetry.lock`,
    `pyproject.toml` or requirements files (`requirements*.txt`, `requirements*.in`, `requirements/*.txt`,
    `constraints*.txt`), in any directory. It fetches the base commit if the checkout doesn't have it.
-4. For each changed package that DepTime covers, it reads every use of that package in the project's Python files and
-   checks each one against the index at the new version. A use fails the check when the index shows it failing at the
+4. For each changed package that DepTime covers, it reads the uses of that package it can follow in the project's
+   Python files ([limits](#limits)) and checks each one against the index at the new version. A use fails the check when the index shows it failing at the
    new version and not at the old one: a removed name, a keyword that's no longer accepted, an argument that's now
    required, or a call to something that only raises. Two kinds of code don't fail it, and the report lists both:
    - **code that handles both versions:** a fallback import, a check of the package's version or of what it has
@@ -135,5 +135,8 @@ comment land somewhere else.
 - It needs two exact versions to compare. A range that changes (`>=0.27` to `>=0.28`), or a change in a file it doesn't
   read (`Pipfile.lock`, `pdm.lock`, `pylock.toml`, `setup.py`, conda and pixi files), isn't checked: the report and a
   warning name the file, and the step passes. Add the file to the workflow's `paths` to hear about it.
+- It follows what a file imports, calls and builds (`client = httpx.Client()`), and what a type hint says
+  (`client: httpx.Client`). It doesn't follow an object through `self.x`, another function's result or another file, or
+  read notebooks. `from package import *` is listed as not read.
 - A break that only shows at run time (a changed return value, different behaviour) isn't in a static index.
 - How well it works, measured on 1,129 updates of real projects: `bench/upgrade-check/`.

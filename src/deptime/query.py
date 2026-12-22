@@ -1123,6 +1123,9 @@ class DepTime:
                     missing = self._calls_missing(name, spec, version, queries, uses)
                     queries, count = self._code_queries(name, version, queries, uses)
                     read = f"{count} name{'' if count == 1 else 's'} of {name} read from the code."
+                    if uses.stars:
+                        modules = _and(list(dict.fromkeys(f"`from {m} import *`" for m, _ in uses.stars)))
+                        read += f" The names {modules} brings aren't read."
                     if len(queries) > MAX_CODE_SYMBOLS:
                         read += f" Only the first {MAX_CODE_SYMBOLS} names are checked."
                         queries = queries[:MAX_CODE_SYMBOLS]

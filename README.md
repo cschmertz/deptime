@@ -145,6 +145,7 @@ Every test set and result is in the [benchmark](https://github.com/cschmertz/dep
 - **It covers 60 fast-moving packages, not all of PyPI:** the AI and agent stack, web frameworks, data tools and more ([list](https://github.com/cschmertz/deptime/blob/main/docs/coverage.md)). For anything else it says "not covered".
 - **It reads code without running it.** A few names that only appear while a library runs can come back as `unknown`, or now and then as missing.
 - **It sees names and arguments, not behaviour.** If a function keeps its name but does something different, DepTime can't tell, so keep running your tests.
+- **The upgrade check follows names, not every value.** It reads what a file imports, calls and builds, and what a type hint says. It doesn't follow an object through `self.x`, another function's result or another file, and it doesn't read notebooks.
 - **Python only.**
 
 ## How it works

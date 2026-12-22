@@ -25,8 +25,16 @@ def _env(name: str, default: str) -> str:
     return value or default
 
 
+class SettingsError(ValueError):
+    """An environment variable DepTime can't use, in words for the person who set it."""
+
+
 def _env_int(name: str, default: int) -> int:
-    return int(_env(name, str(default)))
+    value = _env(name, str(default))
+    try:
+        return int(value)
+    except ValueError:
+        raise SettingsError(f"{name} must be a whole number, not {value!r}") from None
 
 
 def _env_bool(name: str, default: bool) -> bool:

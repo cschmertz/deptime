@@ -6,6 +6,9 @@ seen. Same set, labels, audit and scoring code; DepTime's code at 8a94c1e, on th
 `SNAPSHOT_FORMAT` 27. Every break reported here was in the first run's audit (`audit/breaks.json`), so no new probe
 or hand check was needed.
 
+**Correction (2026-12-21):** nosograph #127, counted as justified below, is a false alarm (see the first run's
+correction), so this run has 14 justified and 1 false.
+
 What changed since the first run:
 
 - **DT-CORE-71** (requirements files in any folder): 6 of the 7 subfolder updates are now read; the seventh

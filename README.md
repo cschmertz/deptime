@@ -7,7 +7,7 @@
 
 <h3 align="center">Find what breaks. Know what replaces it.</h3>
 
-<p align="center">Every line of Python code a dependency update breaks, the release that changed it, and what to use instead.<br>No AI model in the loop.</p>
+<p align="center">The lines of your Python code a dependency update breaks, the release that changed each one, and what to use instead.<br>No AI model in the loop.</p>
 
 <div align="center">
 
@@ -30,7 +30,7 @@ Python libraries rename and remove things from one release to the next, so a rou
 
 ## Your coding agent gets it right too
 
-DepTime needs no AI model, but your coding agent can use it. With DepTime's tools, even a small, cheap model catches nearly every break: Claude Haiku 5.5 finds more than Claude Sonnet 5.5 does on its own, and Qwen3.5 9B, a small open model, goes from 44% to 98%.
+DepTime needs no AI model, but your coding agent can use it. On the newest test set, even a small, cheap model with DepTime's tools catches nearly every break: Claude Haiku 5.5 finds more than Claude Sonnet 5.5 does from memory, and Qwen3.5 9B, a small open model, goes from 44% to 98%.
 
 <p align="center">
 <picture>
@@ -59,7 +59,7 @@ uvx deptime check-upgrade
 
 It compares your pinned versions with the last commit and exits with 1 when the update breaks something.
 
-**Check every update pull request.** From Dependabot, Renovate or a person, the GitHub Action marks each line an update breaks and fails the check only when something really breaks ([setup guide](https://github.com/cschmertz/deptime/blob/main/docs/github-action.md)):
+**Check every update pull request.** From Dependabot, Renovate or a person, the GitHub Action marks each line an update breaks and fails the check; a deprecation only warns ([setup guide](https://github.com/cschmertz/deptime/blob/main/docs/github-action.md)):
 
 ```yaml
 # .github/workflows/upgrade-check.yml
@@ -132,18 +132,18 @@ In plain words: httpx accepted `proxies` up to 0.27.2 and dropped it in 0.28.0, 
 Every number here is a **first try**: the test cases and their right answers were collected before DepTime ever saw them.
 
 - **Checking updates:** on the newest test set, it found 336 of 340 breaks in real updates and wrongly flagged 2 of 7,079 uses that still work. For the other 4 breaks it said it couldn't tell rather than guess.
-- **On real pull requests:** of 264 Dependabot and Renovate updates, it caught all 13 that broke their project, with 2 false alarms ([results](https://github.com/cschmertz/deptime/blob/main/bench/upgrade-check/prs/results-2026-11-16.md)).
-- **Explaining errors:** from 191 real errors in GitHub issues and Stack Overflow, it named the right library, function and release 87% of the time. Claude Sonnet 5.5 and Opus 5.5, answering from memory, got 82% to 84%.
-- **Fixing an update:** with `/deptime:fix-upgrade`, Claude fixed 86.7% of 60 broken updates it hadn't seen before, against 76.7% on its own, in about half the steps ([results](https://github.com/cschmertz/deptime/blob/main/bench/agent-fix/qa27/results-2026-11-17.md)).
+- **On real pull requests:** of 264 Dependabot and Renovate updates, it failed 17. In 14 of them the update really had removed or changed something the project uses; the other 3 were false alarms ([results](https://github.com/cschmertz/deptime/blob/main/bench/upgrade-check/prs/results-2026-11-16.md)).
+- **Explaining errors:** from 191 real errors in GitHub issues and Stack Overflow, it named the right library, function and release 87% of the time (77% to 92% across six test sets). Claude Sonnet 5.5 and Opus 5.5, answering from memory, got 82% to 84%.
+- **Fixing an update:** with `/deptime:fix-upgrade`, Claude fixed 50 of 58 broken updates it hadn't seen before, against 44 on its own, at about half the cost ([results](https://github.com/cschmertz/deptime/blob/main/bench/agent-fix/qa27/results-2026-11-17.md)). This is the command's third version; the first two didn't clearly beat Claude alone.
 
 Its weakest skill is suggesting a replacement: the right one is in its top three about half the time, so every answer says how sure it is.
 
-Every test set and result is in the [benchmark](https://github.com/cschmertz/deptime/blob/main/bench/README.md#results-every-check-first-run-and-now), re-checked automatically on every change. The test sets are also published with a scorer, so any tool or model can be measured the same way: the [API-change benchmark](https://github.com/cschmertz/deptime/blob/main/bench/dataset/README.md).
+Every test set and result is in the [benchmark](https://github.com/cschmertz/deptime/blob/main/bench/README.md#results-every-check-first-run-and-now), and the main ones are re-checked automatically on every change. The test sets are also published with a scorer, so any tool or model can be measured the same way: the [API-change benchmark](https://github.com/cschmertz/deptime/blob/main/bench/dataset/README.md).
 
 ## What it doesn't do
 
 - **It covers 60 fast-moving packages, not all of PyPI:** the AI and agent stack, web frameworks, data tools and more ([list](https://github.com/cschmertz/deptime/blob/main/docs/coverage.md)). For anything else it says "not covered".
-- **It reads code without running it.** A few names that only appear while a library runs can come back as `unknown`.
+- **It reads code without running it.** A few names that only appear while a library runs can come back as `unknown`, or now and then as missing.
 - **It sees names and arguments, not behaviour.** If a function keeps its name but does something different, DepTime can't tell, so keep running your tests.
 - **Python only.**
 

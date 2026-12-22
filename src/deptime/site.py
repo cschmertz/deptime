@@ -207,7 +207,7 @@ PYPI = "https://pypi.org/project/deptime/"
 PR_RESULTS = f"{REPO}/blob/main/bench/upgrade-check/prs/results-2026-11-16.md"
 PR_SET = "264 real Dependabot and Renovate pull requests in open-source projects, collected before DepTime saw them"
 PR_RESULT = (
-    ("13 of 13", "pull requests that broke their project failed the check"),
+    ("14 of 17", "pull requests it failed had a real break; the other 3 were false alarms"),
     ("46 of 48", "broken uses of a library found, each with its line"),
     ("1 of 3,291", "uses that still worked flagged by mistake"),
 )

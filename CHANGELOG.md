@@ -61,7 +61,10 @@ are data: they can grow in any release.)
 
 ## [Unreleased]
 
-Names a release has but the index can't see are no longer reported as gone or as never having existed.
+## [1.5.0] - 2026-12-22
+
+Names a release has but the index can't see are no longer reported as gone or as never having existed. An event's
+`detail.alternatives` gains one key (`means_opposite`); nothing is renamed or removed.
 
 ### Changed
 - A name that is bound only while the code runs, or that lives in a module DepTime leaves out of its index, reads
@@ -1066,7 +1069,8 @@ A documentation release: the code is 0.1.13's, and every answer is the same.
 - The prebuilt index of 52 packages, downloaded on first run and refreshed daily; `deptime index pull|status|pack`;
   offline mode (`DEPTIME_OFFLINE=1`).
 
-[Unreleased]: https://github.com/cschmertz/deptime/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/cschmertz/deptime/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/cschmertz/deptime/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/cschmertz/deptime/compare/v1.3.2...v1.4.0
 [1.3.2]: https://github.com/cschmertz/deptime/compare/v1.3.1...v1.3.2
 [1.3.1]: https://github.com/cschmertz/deptime/compare/v1.3.0...v1.3.1

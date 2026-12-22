@@ -150,6 +150,7 @@ class EnsureResult:
     path: Path | None  # usable index, if any
     changed: bool  # a new file was installed
     message: str
+    failed: bool = False  # the download or the refresh was tried and didn't work
 
 
 def _stderr(message: str) -> None:
@@ -169,7 +170,11 @@ def _sha256(path: Path) -> str:
 
 
 def http_client() -> httpx.Client:
-    return httpx.Client(timeout=60, follow_redirects=True, headers={"User-Agent": f"deptime/{__version__}"})
+    # A network that drops packets holds a command up only for as long as it takes to connect.
+    timeout = httpx.Timeout(60, connect=10)
+    return httpx.Client(
+        timeout=timeout, follow_redirects=True, headers={"User-Agent": f"deptime/{__version__}"}
+    )
 
 
 # ---------------------------------------------------------------- local metadata
@@ -554,9 +559,14 @@ def _checked_at(local: dict) -> datetime | None:
 
 
 def ensure_index(
-    settings: Settings, *, client: httpx.Client | None = None, now: datetime | None = None
+    settings: Settings,
+    *,
+    client: httpx.Client | None = None,
+    now: datetime | None = None,
+    log: Callable[[str], None] | None = None,
 ) -> EnsureResult:
-    """Make sure a usable index exists; refresh a *downloaded* one when it is older than the max age."""
+    """Make sure a usable index exists; refresh a *downloaded* one when it is older than the max age. `log` hears of a
+    newer index before its download, which someone waits for at the command line."""
     dest = settings.index_path
     remove_leftovers(dest)  # an interrupted download's temp files (the refresh runs in a daemon thread)
     current = active_index(dest)  # the downloaded file the metadata names, else `dest` (DT-OSS-08)
@@ -585,6 +595,8 @@ def ensure_index(
         if exists and local and local.get("manifest", {}).get("sha256") == manifest.sha256:
             _write_local_meta(dest, {**local, "checked_at": now.isoformat()})
             return EnsureResult(current, False, "index is up to date")
+        if exists and log is not None:
+            log("a newer index is out; downloading it")
         download(settings.index_url, dest, client, manifest=manifest, verify=settings.verify_index)
         verb = "updated" if exists else "downloaded"
         verified = ", build provenance verified" if settings.verify_index else ""
@@ -597,10 +609,13 @@ def ensure_index(
         reason = f"{type(exc).__name__}: {exc}"
         if exists:
             return EnsureResult(
-                current, False, f"could not refresh the index ({reason}); keeping the current one"
+                current, False, f"could not refresh the index ({reason}); keeping the current one", True
             )
         return EnsureResult(
-            None, False, f"could not download the index ({reason}); run `deptime index pull` when online"
+            None,
+            False,
+            f"could not download the index ({reason}); run `deptime index pull` when online",
+            True,
         )
     finally:
         if own_client:

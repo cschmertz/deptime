@@ -1016,3 +1016,76 @@ def test_a_download_that_cant_be_verified_is_refused_before_downloading_it(
     with _client(out, calls=calls) as client, pytest.raises(dist.ProvenanceError):
         dist.download(url, cfg.index_path, client, verify=True)
     assert calls == [f"{url}/manifest.json"] and fake_gh.calls == []
+
+
+# ------------------------------------------------------------- the command line keeps its index current (DT-CORE-103)
+def _command(monkeypatch, cfg, client) -> None:
+    """`deptime coverage`, with the network answered by `client`."""
+    from deptime import cli
+
+    monkeypatch.setattr(dist, "http_client", lambda: client)
+    monkeypatch.setattr(cli.Settings, "from_env", classmethod(lambda cls: cfg))
+    assert cli.main(["coverage"]) == 0
+
+
+def _aged(cfg, hours: int = 25) -> None:
+    """As if the installed index had last been checked `hours` ago."""
+    local = dist.read_local_meta(cfg.index_path)
+    then = (dist._now() - timedelta(hours=hours)).isoformat()
+    dist._write_local_meta(cfg.index_path, {**local, "checked_at": then})
+
+
+def test_a_command_refreshes_a_downloaded_index_once_a_day(tmp_path, settings, monkeypatch, capsys):
+    """It only downloaded the first one: someone who uses just the command kept that index for good."""
+    old, _ = _published(tmp_path)
+    cfg = _local(settings, tmp_path)
+    with _client(old) as client:
+        dist.ensure_index(cfg, client=client)
+    calls: list[str] = []
+    _command(monkeypatch, cfg, _client(old, calls=calls))
+    assert calls == [] and capsys.readouterr().err == ""  # checked today: no request, no word
+    _aged(cfg)
+    _command(monkeypatch, cfg, _client(old, calls=calls))
+    assert calls == ["https://idx.test/manifest.json"] and capsys.readouterr().err == ""  # still the newest
+
+    _aged(cfg)
+    manifest = json.loads((old / "manifest.json").read_text())
+    local = dist.read_local_meta(cfg.index_path)
+    dist._write_local_meta(
+        cfg.index_path, {**local, "manifest": {**manifest, "sha256": "0" * 64}}
+    )  # an older one
+    _command(monkeypatch, cfg, _client(old))
+    out, err = capsys.readouterr()
+    assert "a newer index is out; downloading it" in err and "index updated" in err
+    assert (
+        json.loads(out) and dist.read_local_meta(cfg.index_path)["manifest"]["sha256"] == manifest["sha256"]
+    )
+
+
+def test_a_command_answers_from_the_index_it_has_when_the_refresh_fails(
+    tmp_path, settings, monkeypatch, capsys
+):
+    out, _ = _published(tmp_path)
+    cfg = _local(settings, tmp_path)
+    with _client(out) as client:
+        dist.ensure_index(cfg, client=client)
+    _aged(cfg)
+
+    def down(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("no network")
+
+    _command(monkeypatch, cfg, httpx.Client(transport=httpx.MockTransport(down)))
+    shown = capsys.readouterr()
+    assert "httpx" in shown.out and "could not refresh the index (ConnectError" in shown.err
+    calls: list[str] = []
+    _command(monkeypatch, replace(cfg, offline=True), _client(out, calls=calls))
+    assert calls == [] and capsys.readouterr().err == ""
+
+
+def test_a_command_never_refreshes_a_locally_built_index(settings, monkeypatch, capsys):
+    calls: list[str] = []
+    client = httpx.Client(
+        transport=httpx.MockTransport(lambda r: calls.append(str(r.url)) or httpx.Response(500))
+    )
+    _command(monkeypatch, replace(settings, offline=False), client)
+    assert calls == [] and capsys.readouterr().err == ""

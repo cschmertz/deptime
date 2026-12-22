@@ -35,15 +35,17 @@ def _err(message: str) -> None:
 
 
 def _dt(settings: Settings) -> DepTime:
-    """Query-command setup: download the index on first use (synchronously), then open it read-only."""
+    """Query-command setup: download the index on first use, or a newer one when a day has passed since the last look
+    (DT-CORE-103), then open it read-only. A failed refresh keeps the index there is."""
+    from deptime.index.distribution import ensure_index
     from deptime.index.location import active_index, open_index
 
-    if not active_index(settings.index_path).exists():
-        from deptime.index.distribution import ensure_index
-
-        if not settings.offline:
-            _err(f"deptime: no index at {settings.index_path}; downloading it once…")
-        _err(f"deptime: {ensure_index(settings).message}")
+    first = not active_index(settings.index_path).exists()
+    if first and not settings.offline:
+        _err(f"deptime: no index at {settings.index_path}; downloading it…")
+    result = ensure_index(settings, log=lambda message: _err(f"deptime: {message}…"))
+    if first or result.changed or result.failed:
+        _err(f"deptime: {result.message}")
     from deptime import suppressions
 
     return DepTime(

@@ -92,7 +92,7 @@ Cursor, Codex, VS Code, Claude Desktop and other apps that speak MCP use the sam
 <details>
 <summary>Setup notes</summary>
 
-- **The data file.** The first time it starts, DepTime downloads its data (about 55 MB) and keeps it up to date on its own. To stay fully offline, set `DEPTIME_OFFLINE=1`.
+- **The data file.** The first time it runs, DepTime downloads its data (about 55 MB), then looks for newer data once a day. To stay fully offline, set `DEPTIME_OFFLINE=1`.
 - **Making sure your agent uses it.** Paste [this short block](integrations/snippets/agents-md-deptime.md) into your project's `AGENTS.md` (Codex and Cursor read it).
 - **Where it runs.** Linux, macOS and Windows, with Python 3.12 to 3.15. From a fresh install to the first answer takes about 10 seconds on Linux and Mac and 20 on Windows ([client tests](https://github.com/cschmertz/deptime/tree/main/bench/s5), [first-start tests](https://github.com/cschmertz/deptime/tree/main/bench/s7)).
 - **First start timing out on a Mac?** If your `uv` is the Intel version (an Intel Mac, or Intel Homebrew on an Apple-silicon Mac), the first install has to compile one dependency, which can take a few minutes, longer than most apps wait. Run `uvx deptime --help` once in a terminal first; after that it starts in seconds.

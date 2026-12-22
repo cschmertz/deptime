@@ -87,6 +87,10 @@ are data: they can grow in any release.)
   with `code` lists a required argument in `missing_args` when any call leaves it out (DT-CORE-98).
 
 ### Fixed
+- The command line keeps its index up to date, as the MCP server does: once a day a command looks for a newer one and
+  downloads it before it answers. It used to keep the first index it downloaded for good. When the refresh fails it
+  says so and answers from the index there is; `DEPTIME_OFFLINE=1` turns it off, and an index you built is never
+  replaced (DT-CORE-103).
 - `check-upgrade` and `check_symbols` with `code` read a file to its end when it imports a package with a fallback:
   after `except ImportError: httpx = None`, every use of `httpx` in the file was skipped (DT-CORE-99).
 - `check-upgrade` compares pin files in a folder with an accent or any other non-ASCII letter in its name, sees either of

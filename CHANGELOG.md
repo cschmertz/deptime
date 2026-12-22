@@ -61,6 +61,12 @@ are data: they can grow in any release.)
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-21
+
+The upgrade check gives better verdicts. It judges each call by itself, passes code that already handles both versions,
+checks an update only against its own project's code, and names the changes it can't check. The result gains one field
+(`unresolved`) and a notice's `status` two values (`caught`, `guarded`); nothing is renamed or removed.
+
 ### Added
 - Two values of a `check_upgrade` notice's `status`: `caught` and `guarded` (below, DT-CORE-99).
 - `check-upgrade` names the changes it can't check: a range that moved (`httpx >=0.27` to `>=0.28`), or a covered
@@ -1034,7 +1040,8 @@ A documentation release: the code is 0.1.13's, and every answer is the same.
 - The prebuilt index of 52 packages, downloaded on first run and refreshed daily; `deptime index pull|status|pack`;
   offline mode (`DEPTIME_OFFLINE=1`).
 
-[Unreleased]: https://github.com/cschmertz/deptime/compare/v1.3.2...HEAD
+[Unreleased]: https://github.com/cschmertz/deptime/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/cschmertz/deptime/compare/v1.3.2...v1.4.0
 [1.3.2]: https://github.com/cschmertz/deptime/compare/v1.3.1...v1.3.2
 [1.3.1]: https://github.com/cschmertz/deptime/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/cschmertz/deptime/compare/v1.2.2...v1.3.0

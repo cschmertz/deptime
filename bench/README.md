@@ -233,7 +233,7 @@ page pastes them), and 0.1% and 0.1% false positives on 2,113 working uses, with
 see `holdout/2026-11f/results-2026-11-11.md`. All six sets' tracebacks are in `cases/` now. The seventh,
 `holdout/2026-11h/` (DT-QA-29), has upgrades only, drawn across all 60 packages after seven were added: 0.03% and
 0.04% false positives on 6,918 and 7,079 working uses, with 100% and 99.4% recall on 336 and 340 breaks; see
-`holdout/2026-11h/results-2026-11-30.md`. `bench.yml` checks each set's uses against its `baseline.json`.
+`holdout/2026-11h/results-2026-11-30.md`. `bench.yml` checks each set's uses against its `baseline.json`, and fails when any single answer that was right there is wrong now (DT-QA-31).
 
 ## How often a real update is to a covered package (DT-QA-28)
 

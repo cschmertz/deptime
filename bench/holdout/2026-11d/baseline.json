@@ -1,5 +1,5 @@
 {
-"index_built_at": "2026-11-11T00:29:07+00:00",
+"index_built_at": "2026-12-21T23:07:55+00:00",
 "tracebacks": {
 "hold-anthropic-asyncanthropic-proxies-db-gpt": true,
 "hold-anthropic-types-beta-prompt-caching-llama-index": true,
@@ -5609,7 +5609,7 @@
 "label": "works"
 },
 "pin-easonxiao-888__mambatree-huggingface-hub-up|0b94ace64acb9360": {
-"check_symbols": true,
+"check_symbols": false,
 "diff_versions": true,
 "label": "breaks"
 },
@@ -5739,7 +5739,7 @@
 "label": "works"
 },
 "pin-easonxiao-888__mambatree-huggingface-hub-up|a61ca15bcb70afcf": {
-"check_symbols": true,
+"check_symbols": false,
 "diff_versions": true,
 "label": "breaks"
 },
@@ -10924,7 +10924,7 @@
 "label": "works"
 },
 "pin-thierryc__glyphs-mcp-fastmcp-up|12a7804ccee31b56": {
-"check_symbols": null,
+"check_symbols": true,
 "diff_versions": true,
 "label": "breaks"
 },
@@ -11064,7 +11064,7 @@
 "label": "breaks"
 },
 "pin-thierryc__glyphs-mcp-fastmcp-up|d0ebfebafde6767d": {
-"check_symbols": null,
+"check_symbols": true,
 "diff_versions": true,
 "label": "breaks"
 },

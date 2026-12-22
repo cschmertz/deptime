@@ -26,10 +26,10 @@ which of a project's code a dependency update breaks. Everything done before 202
   signs it. A build with no extraction change usually takes under 20 minutes; a `SNAPSHOT_FORMAT` bump means one cold
   build of 3 to 4.5 hours (format 31's: 3 h; format 32's: 4 h 25 min, transformers' job 3 h 33 min of it).
 - **Checks that run without anyone:** `ci` on every push (777 offline tests), and `bench` on every code change and
-  every published index. `bench` fails on a benchmark drop of more than 2 points, a traceback case that passed in the
-  baseline and fails now, or a false-positive rate up by more than 1, and on the published index itself (`tests/test_golden.py`, DT-QA-03): older than 48 h, a package's newest
-  release on PyPI for more than 24 h without being indexed, or a Tier A package's newest release without the names
-  its documentation uses.
+  every published index. `bench` fails on a benchmark drop of more than 2 points, on any single holdout or traceback
+  answer that was right in the baseline and is wrong now (DT-QA-31), and on the published index itself
+  (`tests/test_golden.py`, DT-QA-03): older than 48 h, a package's newest release on PyPI for more than 24 h without
+  being indexed, or a Tier A package's newest release without the names its documentation uses.
 - **How well it works:** the README's four results, each a first run on unseen cases. Across the six holdout sets'
   first runs, `explain_error` names the right package, name and release for 86.9% of tracebacks (166/191), and
   `check_symbols` has flagged under 1% of working code for four sets running while finding 96.6% or more of the
@@ -106,6 +106,8 @@ In order. The first line of each phase is what it delivers.
   pages say (14 of 17 failed pull requests justified; 50 of 58 fixed against 44, at half the cost).
 - [x] **DT-OSS-27** (2026-12-21): private details from other projects' code are redacted in the agent-fix diffs, and
   a test fails on the next key or address.
+- [x] **DT-QA-31** (2026-12-21): the holdout gate fails on any single answer that turns wrong. It compared rates, so it
+  passed with every uvicorn name reported gone (48 of 7,419 answers).
 - [ ] **DT-CORE-98**: `check-upgrade` judges each call by itself: today a correct call to a function hides a broken one
   (django 4.0's `get_random_string()`), and one bad call marks the good ones · `P1` `M`
 - [ ] **DT-CORE-99**: imports guarded by `except ImportError` or a version check don't fail the check · `P1` `M`

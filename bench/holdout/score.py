@@ -1,7 +1,7 @@
 """Score a holdout set (DT-QA-07) against the index in DEPTIME_HOME, by the rules fixed in bench/holdout/README.md.
 
     uv run python bench/holdout/score.py <set dir> [--json <out.json>]
-    uv run python bench/holdout/score.py <set dir> --baseline <set dir>/baseline.json         regression check (CI)
+    uv run python bench/holdout/score.py <set dir> --baseline <set dir>/baseline.json         fail on any answer that turned wrong (CI)
     uv run python bench/holdout/score.py <set dir> --write-baseline <set dir>/baseline.json   record the current run
 
 Uses: each labelled use (works / breaks) is asked through `check_symbols` at `to` and through `diff_versions` between
@@ -27,9 +27,6 @@ from deptime.models import DiffResult, SymbolQuery
 from deptime.query import MAX_DIFF_EVENTS, DepTime
 
 Z = 1.96
-MAX_RECALL_DROP = 2.0  # points, per tool, on the uses the baseline shares with this run
-MAX_FPR_RISE = 1.0
-MAX_TRACEBACK_DROP = 2.0
 TOOLS = ("check_symbols", "diff_versions")
 # The packages added after the last upgrade set was collected (DT-DATA-86 to 91 and 95, 2026-11-23 to 2026-11-27).
 # DT-QA-29 (2026-11h) reports them apart from the 53 every earlier set drew from.
@@ -342,7 +339,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("set", type=Path)
     ap.add_argument("--json", type=Path)
-    ap.add_argument("--baseline", type=Path, help="fail on a regression against this")
+    ap.add_argument("--baseline", type=Path, help="fail if any answer that is right there is wrong now")
     ap.add_argument("--write-baseline", type=Path, help="write this run as the new baseline")
     a = ap.parse_args(argv)
     settings = Settings.from_env()
@@ -535,8 +532,9 @@ def main(argv: list[str] | None = None) -> int:
     doc = baseline_doc(scored, results, store.built_at())
     if a.write_baseline:
         a.write_baseline.write_text(json.dumps(doc, indent=0, sort_keys=True) + "\n", encoding="utf-8")
-    if a.baseline and (failed := regressions(doc, json.loads(a.baseline.read_text(encoding="utf-8")))):
-        print("\nregression:\n  " + "\n  ".join(failed), file=sys.stderr)
+    names = {f"{r['upgrade']}|{r['key']}": f"{r['package']} {r['from']} → {r['to']}: `{_use(r)}`" for r in scored}
+    if a.baseline and (failed := regressions(doc, json.loads(a.baseline.read_text(encoding="utf-8")), names)):
+        print(f"\n{len(failed)} answer(s) turned wrong:\n  " + "\n  ".join(failed), file=sys.stderr)
         return 1
     return 0
 
@@ -556,32 +554,26 @@ def baseline_doc(scored: list[dict], results: list, built_at: str | None) -> dic
     }
 
 
-def regressions(now: dict, base: dict) -> list[str]:
-    """Recall that fell by more than MAX_RECALL_DROP points, or a false-positive rate that rose by more than MAX_FPR_RISE,
-    for either tool on the uses both runs share; and root cause + boundary on the shared tracebacks."""
+def regressions(now: dict, base: dict, names: dict[str, str] | None = None) -> list[str]:
+    """Each answer that was right in the baseline and is wrong now, on the uses and tracebacks both runs share (DT-QA-31):
+    a break no longer found (missed, or abstained on), a working use now flagged, a traceback that passed there. Rates
+    alone let a whole package go wrong: every uvicorn name reported gone moved them by under a point. `names` says what
+    each use is, for the message."""
     failed = []
-    shared = [k for k in base["uses"] if k in now["uses"]]
     for tool in TOOLS:
-        for label, name, worse in (
-            ("breaks", "recall", lambda b, n: n < b - MAX_RECALL_DROP),
-            ("works", "false-positive rate", lambda b, n: n > b + MAX_FPR_RISE),
-        ):
-            keys = [k for k in shared if base["uses"][k]["label"] == label]
-            if not keys:
+        for key, before in base["uses"].items():
+            after = now["uses"].get(key)
+            if after is None:
                 continue
-            before = 100 * sum(bool(base["uses"][k][tool]) for k in keys) / len(keys)
-            after = 100 * sum(bool(now["uses"][k][tool]) for k in keys) / len(keys)
-            if worse(before, after):
-                failed.append(f"{tool} {name}: {before:.1f} -> {after:.1f} on {len(keys)} shared uses")
-    cases = [c for c in base["tracebacks"] if c in now["tracebacks"]]
-    if cases:
-        before = 100 * sum(base["tracebacks"][c] for c in cases) / len(cases)
-        after = 100 * sum(now["tracebacks"][c] for c in cases) / len(cases)
-        if after < before - MAX_TRACEBACK_DROP:
-            failed.append(
-                f"explain_error root cause + boundary: {before:.1f} -> {after:.1f} on {len(cases)} tracebacks"
-            )
-    return failed
+            breaks = before["label"] == "breaks"
+            if bool(before[tool]) == breaks and bool(after[tool]) != breaks:
+                what = "a break it found before, not found now" if breaks else "a working use it now flags"
+                failed.append(f"{tool}: {what}: {(names or {}).get(key, key)}")
+    return failed + [
+        f"explain_error: {case} passed in the baseline, fails now"
+        for case, passed in base["tracebacks"].items()
+        if passed and not now["tracebacks"].get(case, True)
+    ]
 
 
 def change_type(exp: dict) -> str:

@@ -1,8 +1,8 @@
 {
-"index_built_at": "2026-11-11T12:34:05+00:00",
+"index_built_at": "2026-12-21T23:07:55+00:00",
 "tracebacks": {
 "hold-aiohttp-helpers-get-running-loop-ha-senec-v3": true,
-"hold-django-encoding-smart-text-django-places": false,
+"hold-django-encoding-smart-text-django-places": true,
 "hold-fastapi-openapi-utils-get-model-definitions-fastapi-rfc7807": true,
 "hold-fastmcp-init-include-tags-gravitino": true,
 "hold-gradio-chatbot-style-cogvlm": true,
@@ -10,7 +10,7 @@
 "hold-httpx-types-proxiestypes-py-googletrans": true,
 "hold-huggingface-hub-hf-hub-download-use-auth-token-speechbrain": false,
 "hold-marshmallow-utils-fieldinstanceresolutionerror-azure-sdk-for-python": true,
-"hold-mcp-fastmcp-init-description-python-sdk": false,
+"hold-mcp-fastmcp-init-description-python-sdk": true,
 "hold-mcp-fastmcp-tool-title-not-yet-added-python-sdk": true,
 "hold-numpy-unicode-whylogs": true,
 "hold-openai-embedding-apiremovedinv1-openai-python": true,
@@ -18,13 +18,13 @@
 "hold-pandas-io-json-json-normalize-gnomad-python-api": true,
 "hold-pytest-fixturedef-init-fixturemanager-repository-service-tuf": true,
 "hold-pytest-nodes-iterparentnodeids-pytest-bdd-674": true,
-"hold-redis-connection-hiredisparser-celery-8689": false,
+"hold-redis-connection-hiredisparser-celery-8689": true,
 "hold-scikit-learn-neighbors-distancemetric-pdsc": true,
 "hold-selenium-chrome-init-service-log-path-robotframework": false,
 "hold-sqlalchemy-databases-module-aliyun-odps-python-sdk": true,
 "hold-streamlit-atomicimage-streamlit-extras": true,
 "hold-streamlit-image-to-url-streamlit-drawable-canvas": true,
-"hold-transformers-extract-past-from-model-output-cogvlm2": false,
+"hold-transformers-extract-past-from-model-output-cogvlm2": true,
 "hold-transformers-llamaflashattention2-axolotl": true,
 "hold-werkzeug-urls-url-quote-plus-jam-py": true
 },
@@ -10065,8 +10065,8 @@
 "label": "works"
 },
 "pin-surajrimal07__nepseapi-unofficial-fastmcp-up|2e7ef620950f83d6": {
-"check_symbols": null,
-"diff_versions": false,
+"check_symbols": true,
+"diff_versions": true,
 "label": "breaks"
 },
 "pin-surajrimal07__nepseapi-unofficial-fastmcp-up|35e0c4c09f19d90c": {
@@ -10110,8 +10110,8 @@
 "label": "works"
 },
 "pin-surajrimal07__nepseapi-unofficial-fastmcp-up|77e2944121a93798": {
-"check_symbols": null,
-"diff_versions": false,
+"check_symbols": true,
+"diff_versions": true,
 "label": "breaks"
 },
 "pin-surajrimal07__nepseapi-unofficial-fastmcp-up|8107991810243592": {
@@ -10130,8 +10130,8 @@
 "label": "works"
 },
 "pin-surajrimal07__nepseapi-unofficial-fastmcp-up|98e5cbc5ad60cf73": {
-"check_symbols": null,
-"diff_versions": false,
+"check_symbols": true,
+"diff_versions": true,
 "label": "breaks"
 },
 "pin-surajrimal07__nepseapi-unofficial-fastmcp-up|a2ce08d5c9df6ec4": {
@@ -10175,8 +10175,8 @@
 "label": "works"
 },
 "pin-surajrimal07__nepseapi-unofficial-fastmcp-up|e5fdad8f167b773f": {
-"check_symbols": null,
-"diff_versions": false,
+"check_symbols": true,
+"diff_versions": true,
 "label": "breaks"
 },
 "pin-surajrimal07__nepseapi-unofficial-fastmcp-up|eb94d555b3c56586": {

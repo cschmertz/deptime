@@ -6,7 +6,7 @@ name: bench
 # regression in either the code or the data is caught.
 # The TimeMachine-bench holdout (bench/tmb, DT-QA-04) is checked the same way against bench/tmb/baseline.json, and the
 # per-release holdouts (bench/holdout, DT-QA-07 to -12) against each set's baseline.json: check_symbols and diff_versions on code
-# that works and code that breaks (recall may drop 2 points, the false-positive rate rise 1), and its tracebacks.
+# that works and code that breaks, and its tracebacks. Any single answer that turned wrong fails it (DT-QA-31).
 # bench/curated_check.py fails if a curated hint (DT-DATA-08) names something the index doesn't have.
 # tests/test_golden.py (DT-QA-03) checks the newest releases: each package's is indexed within 24 h of upload, and
 # each Tier A package's has the names its documentation uses (tests/golden/tier_a.toml).

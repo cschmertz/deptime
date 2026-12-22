@@ -1,8 +1,8 @@
 {
-"index_built_at": "2026-11-11T00:29:07+00:00",
+"index_built_at": "2026-12-21T23:07:55+00:00",
 "tracebacks": {
 "hold-anthropic-rawcontentblockdeltaevent-logfire": true,
-"hold-anthropic-types-beta-tools-claudette": false,
+"hold-anthropic-types-beta-tools-claudette": true,
 "hold-chromadb-api-api-autogen": true,
 "hold-dspy-databricks-dspy-7626": true,
 "hold-flask-markup-import-markdown-on-kitty": true,
@@ -13,7 +13,7 @@
 "hold-langchain-core-messages-content-not-yet-added-langchain-mcp-adapters": true,
 "hold-langchain-document-loaders-module-removed-open-webui": true,
 "hold-numpy-cast-tensorflow-onnx": false,
-"hold-numpy-sctypes-imgaug": false,
+"hold-numpy-sctypes-imgaug": true,
 "hold-openai-types-beta-vector-store-autogen": true,
 "hold-openai-types-beta-vector-store-nearai": true,
 "hold-pandas-to-datetime-infer-datetime-format-viadot": true,
@@ -24,7 +24,7 @@
 "hold-pytest-fixturedef-unittest-pytest-12269": true,
 "hold-qdrant-client-upload-records-opentelemetry-python-contrib": true,
 "hold-scikit-learn-if-delegate-has-method-eli5": true,
-"hold-selenium-chrome-init-chrome-options-pytest-invenio": false,
+"hold-selenium-chrome-init-chrome-options-pytest-invenio": true,
 "hold-transformers-slidingwindowcache-keye": true,
 "hold-urllib3-retry-backoff-max-octolapse": true,
 "hold-werkzeug-urls-url-encode-webgrid": true,
@@ -1648,12 +1648,12 @@
 },
 "pin-bkdevs__async-server-langgraph-down|53882fa7263a5ace": {
 "check_symbols": true,
-"diff_versions": false,
+"diff_versions": true,
 "label": "breaks"
 },
 "pin-bkdevs__async-server-langgraph-down|5de3f93a01cf3508": {
 "check_symbols": true,
-"diff_versions": false,
+"diff_versions": true,
 "label": "breaks"
 },
 "pin-bkdevs__async-server-langgraph-down|64dae82ad43f0acb": {
@@ -7483,7 +7483,7 @@
 },
 "pin-osu-nlp-group__quest-litellm-up|1f9cda307b77dd0f": {
 "check_symbols": false,
-"diff_versions": true,
+"diff_versions": false,
 "label": "works"
 },
 "pin-osu-nlp-group__quest-litellm-up|1faa5907c64bf1ae": {
@@ -7493,12 +7493,12 @@
 },
 "pin-osu-nlp-group__quest-litellm-up|5e9258f3d45352a8": {
 "check_symbols": false,
-"diff_versions": true,
+"diff_versions": false,
 "label": "works"
 },
 "pin-osu-nlp-group__quest-litellm-up|887b9af15bb93e0c": {
 "check_symbols": false,
-"diff_versions": true,
+"diff_versions": false,
 "label": "works"
 },
 "pin-osu-nlp-group__quest-litellm-up|91916db9a569ad0e": {
@@ -9867,8 +9867,8 @@
 "label": "works"
 },
 "pin-vivekkeshore__flask-dantic-pydantic-up|294002e30ee983e3": {
-"check_symbols": false,
-"diff_versions": false,
+"check_symbols": true,
+"diff_versions": true,
 "label": "breaks"
 },
 "pin-vivekkeshore__flask-dantic-pydantic-up|36d071c8ead15d6f": {

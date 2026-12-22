@@ -539,11 +539,54 @@ def test_regressions_on_shared_uses() -> None:
         },
         "tracebacks": {"t1": False},
     }
-    failed = score.regressions(worse, base)
-    assert any(f.startswith("check_symbols recall") for f in failed)
-    assert any(f.startswith("check_symbols false-positive rate") for f in failed)
-    assert any(f.startswith("explain_error") for f in failed)
-    assert not any(f.startswith("diff_versions") for f in failed)
+    names = {"u|a": "p 1.0 → 2.0: `p.f(x=)`"}
+    assert score.regressions(worse, base, names) == [
+        "check_symbols: a break it found before, not found now: p 1.0 → 2.0: `p.f(x=)`",
+        "check_symbols: a working use it now flags: u|b",
+        "explain_error: t1 passed in the baseline, fails now",
+    ]
+
+
+def test_one_use_that_turns_wrong_fails_the_gate() -> None:
+    """DT-QA-31: the old gate compared rates (2 points of breaks, 1 of false alarms), so every uvicorn name could be
+    reported gone and it passed. One answer in 7,000 that turns wrong fails it now."""
+    works = {
+        f"u|{i}": {"label": "works", "check_symbols": False, "diff_versions": False} for i in range(7000)
+    }
+    breaks = {
+        f"u|b{i}": {"label": "breaks", "check_symbols": True, "diff_versions": True} for i in range(300)
+    }
+    base = {"uses": {**works, **breaks}, "tracebacks": {f"t{i}": True for i in range(100)}}
+
+    def now(key: str, tool: str, said: bool | None) -> list[str]:
+        uses = {**base["uses"], key: {**base["uses"][key], tool: said}}
+        return score.regressions({"uses": uses, "tracebacks": base["tracebacks"]}, base)
+
+    assert len(now("u|5", "check_symbols", True)) == 1
+    assert len(now("u|b5", "diff_versions", False)) == 1
+    assert len(now("u|b5", "check_symbols", None)) == 1  # abstaining on a break it found loses the break
+    assert now("u|5", "check_symbols", None) == []  # abstaining on a working use is no false alarm
+    lost = {**base, "tracebacks": {**base["tracebacks"], "t7": False}}
+    assert len(score.regressions(lost, base)) == 1
+
+
+def test_an_answer_wrong_in_the_baseline_may_change() -> None:
+    base = {
+        "uses": {
+            "u|a": {"label": "breaks", "check_symbols": False, "diff_versions": None},
+            "u|b": {"label": "works", "check_symbols": True, "diff_versions": True},
+        },
+        "tracebacks": {"t1": False},
+    }
+    better = {
+        "uses": {
+            "u|a": {"label": "breaks", "check_symbols": True, "diff_versions": False},
+            "u|b": {"label": "works", "check_symbols": False, "diff_versions": None},
+        },
+        "tracebacks": {"t1": True},
+    }
+    assert score.regressions(better, base) == []
+    assert score.regressions(base, base) == []
 
 
 def test_exercise_rules_keep_their_uses() -> None:

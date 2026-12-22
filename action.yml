@@ -71,6 +71,7 @@ runs:
         PROJECT: ${{ inputs.path }}
         BASE: ${{ steps.base.outputs.rev }}
         FAIL_ON_BREAK: ${{ inputs.fail-on-break }}
+        GIT_NO_LAZY_FETCH: "0" # a checkout made with `filter:` fetches the base's files when they are read
       run: |
         report="$RUNNER_TEMP/deptime-report.md"
         set +e

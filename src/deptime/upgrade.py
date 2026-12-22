@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import os
 import re
-import subprocess
 import warnings
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -22,7 +21,7 @@ from pathlib import Path
 from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
 
-from deptime import snippet
+from deptime import programs, snippet
 from deptime.ingest.replacements import inverts
 from deptime.models import (
     CheckSymbolsResult,
@@ -67,25 +66,12 @@ def project_files(root: Path) -> list[str]:
     """The project's Python files, relative to `root`: what git tracks or would track (so `.gitignore` applies), else
     a walk that leaves out virtual environments, build output and caches."""
     try:
-        out = subprocess.run(
-            [
-                "git",
-                "-C",
-                str(root),
-                "ls-files",
-                "-z",
-                "--cached",
-                "--others",
-                "--exclude-standard",
-                "--",
-                "*.py",
-            ],
-            capture_output=True,
-            check=True,
+        listed = programs.git(
+            root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.py"
         )
-        files = [f for f in out.stdout.decode("utf-8", "replace").split("\0") if f]
+        files = [f for f in listed.decode("utf-8", "replace").split("\0") if f]
         return sorted(f for f in files if (root / f).is_file() and not SKIP_DIRS & set(Path(f).parts[:-1]))
-    except (OSError, subprocess.CalledProcessError):
+    except OSError:
         pass
     found = []
     for dirpath, dirnames, filenames in os.walk(root):

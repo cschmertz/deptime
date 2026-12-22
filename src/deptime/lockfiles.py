@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import os
 import re
-import subprocess
 import tomllib
 import unicodedata
 from collections.abc import Iterable, Iterator
@@ -31,6 +30,8 @@ from pathlib import Path, PurePosixPath
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
+
+from deptime import programs
 
 LOCKFILES = ("uv.lock", "poetry.lock")
 MAX_INCLUDES = 20  # `-r` files followed from one requirements file
@@ -117,12 +118,6 @@ class Tree:
         self._listing: dict[str, str] | None = None  # path -> the path on disk, or the blob in git
         self._texts: dict[str, str] = {}
 
-    def _git(self, *args: str, stdin: bytes | None = None) -> bytes:
-        out = subprocess.run(["git", "-C", str(self.root), *args], input=stdin, capture_output=True)
-        if out.returncode != 0:
-            raise OSError(out.stderr.decode("utf-8", "replace").strip() or f"git {' '.join(args)} failed")
-        return out.stdout
-
     def _list(self) -> dict[str, str]:
         if self._listing is None:
             found: dict[str, str] = {}
@@ -134,8 +129,9 @@ class Tree:
             else:
                 # `-z`: without it git quotes a path that isn't ASCII (DT-CORE-101). Paths are from the repository's
                 # root, and the project may be a directory in it.
-                out = self._git("ls-tree", "-r", "-z", "--full-tree", self.rev)
-                prefix = _nfc(self._git("rev-parse", "--show-prefix").decode("utf-8", "replace").rstrip("\n"))
+                out = programs.git(self.root, "ls-tree", "-r", "-z", "--full-tree", self.rev)
+                prefix = programs.git(self.root, "rev-parse", "--show-prefix").decode("utf-8", "replace")
+                prefix = _nfc(prefix.rstrip("\n"))
                 for entry in out.decode("utf-8", "replace").split("\0"):
                     facts, _, path = entry.partition("\t")
                     if " blob " in facts and (path := _nfc(path)).startswith(prefix):
@@ -153,13 +149,14 @@ class Tree:
         wanted = [r for r in rels if r in blobs and r not in self._texts] if self.rev is not None else []
         if not wanted:
             return
-        out = self._git("cat-file", "--batch", stdin="".join(f"{blobs[r]}\n" for r in wanted).encode())
+        names = "".join(f"{blobs[r]}\n" for r in wanted).encode()
+        out = programs.git(self.root, "cat-file", "--batch", stdin=names)
         at = 0
         for rel in wanted:  # `<blob> blob <size>`, the bytes, a newline
             end = out.index(b"\n", at)
             head = out[at:end].split()
             if len(head) != 3:  # `<blob> missing`
-                raise OSError(f"{rel}: git has no such object")
+                raise OSError(f"{rel}: git has no such object{programs.partial_clone_hint(self.root)}")
             at = end + 1 + int(head[2])
             self._texts[rel] = decode(out[end + 1 : at])
             at += 1

@@ -50,7 +50,7 @@ from typing import IO, TYPE_CHECKING
 
 import httpx
 
-from deptime import __version__
+from deptime import __version__, programs
 from deptime.config import Settings
 from deptime.index.location import (
     active_index,
@@ -343,7 +343,7 @@ def release_repo(base_url: str) -> str | None:
 
 
 def _find_gh() -> str | None:
-    return shutil.which("gh")
+    return programs.find("gh")
 
 
 def _run_gh(args: list[str]) -> subprocess.CompletedProcess[str]:

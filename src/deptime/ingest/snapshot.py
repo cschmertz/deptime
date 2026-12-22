@@ -21,6 +21,7 @@ import warnings
 from collections.abc import Callable, Iterator, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import asdict, dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -28,6 +29,7 @@ import griffe
 import griffe._internal.finder as griffe_finder
 import griffe._internal.merger as griffe_merger
 
+from deptime.ingest import runtime_names
 from deptime.ingest.replacements import (
     DEPRECATION_WORDS_RE,
     deprecates_argument,
@@ -40,7 +42,7 @@ from deptime.ingest.replacements import (
 if TYPE_CHECKING:
     from deptime.config import DroppedKwargsRule, ServedRule
 
-SNAPSHOT_FORMAT = 32  # bump when extraction changes: cached snapshots in another format are rebuilt
+SNAPSHOT_FORMAT = 33  # bump when extraction changes: cached snapshots in another format are rebuilt
 MAX_DEPTH = 12  # guards pathological re-export cycles
 
 DEPRECATED_DECORATOR_RE = re.compile(r"^(?:[\w.]+\.)?deprecated\b(?:\(.*\))?$", re.S)
@@ -208,6 +210,12 @@ class ApiSnapshot:
     # The coverage.toml `dropped_kwargs` rules it was built with, as `DroppedKwargsRule.as_dict` gives them
     # (DT-DATA-106): editing them rebuilds it.
     dropped_kwargs: list[dict[str, Any]] = field(default_factory=list)
+    # Where the release has names this snapshot can't list, by public path, with why (DT-DATA-108). A module that
+    # binds names its source doesn't spell out while it is imported (`globals`), or takes them from one that does, by
+    # `import *` (`star:<module>`) or its `__getattr__` (`forward:<module>`): a name missing under it may be there. A name that is there only once another module of the
+    # package is imported (`set-by:<module>`), or under a condition checked at import (`optional`). A module whose
+    # file the Python that built the snapshot can't parse (`unparsed`).
+    unseen: dict[str, str] = field(default_factory=dict)
 
     def save(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -2764,7 +2772,12 @@ def _reach(
             # The lookup ran for the keys that get past: a warning after the `try` can use what it bound.
             trail, shim = [*trail, *st.body], shim.scoped(st.body[0])
             continue
-        # Other `try`, `with` and `match` bodies aren't followed: their returns don't count.
+        if isinstance(st, ast.With):  # dspy 3.4 makes its `cache` under a lock (DT-DATA-108)
+            after = _reach(st.body, live, trail, shim, served)
+            if after is None:
+                return None
+            live = after
+        # Other `try` and `match` bodies aren't followed: their returns don't count.
         trail = [*trail, st]
         shim = shim.scoped(st)
     return live
@@ -3565,6 +3578,19 @@ def _is_test_module(path: str) -> bool:
     return any(_is_test_name(part) for part in path.split("."))
 
 
+def _is_test_helper(mod: griffe.Module, roots: Sequence[str]) -> bool:
+    """A module directly under an import root that is named like a test but holds none, so it ships for the package's
+    users (DT-DATA-109): aiohttp documents `aiohttp.test_utils`."""
+    parent, _, name = mod.path.rpartition(".")
+    if parent not in roots or not name.startswith("test_") or mod.is_init_module:
+        return False
+    tree = _source_tree(mod)
+    return tree is not None and not any(
+        isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test")
+        for n in ast.walk(tree)
+    )
+
+
 def _resolve(member: griffe.Object | griffe.Alias) -> griffe.Object | None:
     if not member.is_alias:
         return member  # type: ignore[return-value]
@@ -3619,11 +3645,12 @@ class _Walker:
         self.snap = snapshot
         self.roots = root_prefixes
         self.visiting: set[tuple[str, str]] = set()
-        self.shims: dict[str, dict[str, str | None]] = {}
+        self.shims: dict[str, _GetattrShim] = {}
         self.imports: dict[str, _Imports] = {}
         self.runtime_all = _RuntimeAll()
         self.exported: dict[str, frozenset[str]] = {}
         self.finished: set[str] = set()
+        self.at_runtime: dict[str, runtime_names.RuntimeNames] = {}
         self.unlisting: set[tuple[str, str]] = set()
         self.private_classes: dict[str, griffe.Class] = {}  # classes `internal` finds, by canonical path
         self.name_makers: frozenset[str] = frozenset(snapshot.name_makers)
@@ -3637,6 +3664,15 @@ class _Walker:
             self.imports[mod.path] = module_imports(mod)
         return self.imports[mod.path]
 
+    def _left_out(self, mod: griffe.Module) -> bool:
+        """A module that isn't API, and nothing below it is: one of a bundled test suite, or one that always raises on
+        import (DT-DATA-34): mcp 2.x keeps `mcp/server/fastmcp.py` only to raise "FastMCP was renamed to MCPServer",
+        dspy 3.4 keeps `dspy/core/types.py` to say where its 3.3 types went. A raise under `if` or `try` doesn't
+        count."""
+        if _is_test_module(mod.path) and not _is_test_helper(mod, self.roots):
+            return True
+        return self._shapes(mod).raises
+
     def _finish_stars(self, mod: griffe.Module) -> None:
         """Add the names `mod`'s star imports bind that griffe left out (DT-DATA-33), by griffe's own rule.
 
@@ -3644,6 +3680,10 @@ class _Walker:
         package's submodules. A submodule that star-imports the package itself then gets only the names the
         package imports by name: pydantic 1.10.17's `pydantic/v1/__init__.py` is `from pydantic import *`, and
         `pydantic.v1.BaseModel` read removed in 1.10.17 and added again in 2.0. Names griffe already bound stay.
+
+        griffe also takes a name only a stub has for one that isn't there at runtime. In a protobuf module it is
+        (DT-DATA-108): the code makes what the stub lists, so qdrant-client's `grpc`, which star-imports such modules,
+        has `PointStruct`.
         """
         if mod.path in self.finished:
             return
@@ -3653,11 +3693,14 @@ class _Walker:
             if target is None or target.path == mod.path:
                 continue  # compiled, another distribution (griffe leaves a marker), or itself
             self._finish_stars(target)
+            stubbed = target.exports is None and _has_stub(target) and self.runtime_names(target).generated
             for name, member in list(target.members.items()):
                 if name in mod.members:
                     continue
                 try:
-                    exposed = member.is_wildcard_exposed
+                    exposed = member.is_wildcard_exposed or (
+                        stubbed and not member.is_alias and not member.runtime and not name.startswith("_")
+                    )
                     loops = member.is_alias and member.target_path == f"{mod.path}.{name}"  # type: ignore[union-attr]
                 except (griffe.AliasResolutionError, griffe.CyclicAliasError):
                     continue
@@ -3666,6 +3709,20 @@ class _Walker:
                     # `numpy.matlib.array2string` -> `numpy._core.array2string`, like `numpy.array2string`).
                     to = member.target_path if member.is_alias else member  # type: ignore[union-attr]
                     mod.set_member(name, griffe.Alias(name, to, parent=mod, wildcard_imported=True))
+
+    def runtime_names(self, mod: griffe.Module) -> runtime_names.RuntimeNames:
+        """What `mod`'s source binds while it runs without spelling it out (DT-DATA-108)."""
+        if mod.path not in self.at_runtime:
+            found, path = runtime_names.RuntimeNames(), mod.filepath
+            if isinstance(path, Path) and runtime_names.may_bind(_source_text(path)):
+                tree = _source_tree(mod)
+                if tree is not None:
+                    bound: dict[str, str] = {}
+                    for st in _runtime_statements(tree.body):
+                        _bind(bound, st, mod.path, mod.is_init_module)
+                    found = runtime_names.read(tree, bound, partial(_function_at, mod, self.roots))
+            self.at_runtime[mod.path] = found
+        return self.at_runtime[mod.path]
 
     def _internal(self, canonical: str) -> bool:
         return any(canonical == r or canonical.startswith(r + ".") for r in self.roots)
@@ -3972,14 +4029,21 @@ class _Walker:
         (which read removed in 1.0.0). So a module's own definitions count, as they do without `__all__`, unless the
         module deletes them or only annotates them. So do the public names a star import brings from inside the
         package: pandas' `pandas/api/types/__init__.py` star-imports its 39 `is_*` functions and lists six other
-        names. Imports by name stay implementation, as `__all__` says.
+        names. Imports by name stay implementation, as `__all__` says, except `from x import y as y`, which says the
+        opposite (DT-DATA-109): openai re-exports its module-level client that way (`openai.chat`) and documents it.
         """
         if not member.is_alias:
             if member.is_attribute and member.value is None:  # type: ignore[union-attr]  # `timeout: float`
                 return False
             return name not in self._shapes(mod).deleted
         if not member.wildcard_imported:  # type: ignore[union-attr]
-            return False
+            shapes = self._shapes(mod)
+            source = _import_source(member)  # type: ignore[arg-type]
+            return (
+                name in shapes.redundant
+                and name not in shapes.deleted
+                and source.split(".")[0] not in STDLIB_MODULES
+            )
         key = (mod.path, name)
         if key in self.unlisting:  # star imports that import each other
             return False
@@ -4022,10 +4086,7 @@ class _Walker:
             self.record(SymbolRecord(public_path, "alias", getattr(member, "target_path", None)))
             return
         if target.is_module:
-            # A module that always raises on import isn't API, and neither is anything below it (DT-DATA-34): mcp
-            # 2.x keeps `mcp/server/fastmcp.py` only to raise "FastMCP was renamed to MCPServer", dspy 3.4 keeps
-            # `dspy/core/types.py` to say where its 3.3 types went. A raise under `if` or `try` doesn't count.
-            if _is_test_module(target.path) or self._shapes(target).raises:  # type: ignore[arg-type]
+            if self._left_out(target):  # type: ignore[arg-type]
                 return
             if self._internal(target.path) and self._walks(target.path, public_path, reexporter):
                 self.module(target, public_path, depth + 1)  # type: ignore[arg-type]
@@ -4062,7 +4123,7 @@ class _Walker:
         stack, seen = [root], set()
         while stack:
             mod = stack.pop()
-            if mod.path in seen or _is_test_module(mod.path) or self._shapes(mod).raises:
+            if mod.path in seen or self._left_out(mod):
                 continue
             seen.add(mod.path)
             if mod.path not in self.snap.symbols and mod.path not in self.roots:
@@ -4481,9 +4542,10 @@ def _names_unlisted(meta: griffe.Class) -> bool:
 def _metaclass_members(
     cls: griffe.Class, declaring: list[griffe.Class]
 ) -> dict[str, griffe.Object | griffe.Alias]:
-    """The public properties and attributes of the metaclass the first of `declaring` to declare one names, which
-    Python finds on the class too (DT-DATA-69): urllib3 1.26 keeps `Retry.DEFAULT_METHOD_WHITELIST` as a property of
-    `_RetryMeta`, with a deprecation warning. Not its methods. A name the class defines itself keeps its own record:
+    """The public members of the metaclass the first of `declaring` to declare one names, which Python finds on the
+    class too: its properties and attributes (DT-DATA-69; urllib3 1.26 keeps `Retry.DEFAULT_METHOD_WHITELIST` as a
+    property of `_RetryMeta`, with a deprecation warning) and its methods, which take the class as their first
+    argument (DT-DATA-109; django's `Model.add_to_class`). A name the class defines itself keeps its own record:
     the index has one record for the class and its instances, and an instance doesn't see the metaclass's (a
     property of the metaclass would win on the class itself)."""
     meta = next((m for c in declaring if (m := _metaclass(c)) is not None), None)
@@ -4496,7 +4558,7 @@ def _metaclass_members(
     out: dict[str, griffe.Object | griffe.Alias] = {}
     for name, member in members.items():
         target = _resolve(member) if not name.startswith("_") else None
-        if target is not None and target.is_attribute:
+        if target is not None and (target.is_attribute or target.is_function):
             out[name] = member
     return out
 
@@ -4805,10 +4867,39 @@ def _in_type_checking_else(node: ast.AST) -> bool:
     return False
 
 
+def _runtime_assigned(body: list[ast.stmt]) -> Iterator[str]:
+    """The names assigned in the branches of `body`'s `if TYPE_CHECKING:` and `if not TYPE_CHECKING:` that run."""
+    for st in body:
+        if not isinstance(st, ast.If):
+            continue
+        test = ast.unparse(st.test)
+        runs = (
+            st.orelse
+            if test in {"TYPE_CHECKING", "typing.TYPE_CHECKING"}
+            else st.body
+            if test in {"not TYPE_CHECKING", "not typing.TYPE_CHECKING"}
+            else []
+        )
+        for inner in _runtime_statements(runs):
+            if isinstance(inner, ast.Assign):
+                yield from (n for t in inner.targets for n in _bound_names(t))
+            elif isinstance(inner, ast.AnnAssign) and inner.value is not None:
+                yield from _bound_names(inner.target)
+
+
 class _RuntimeElse(griffe.Extension):
     """griffe marks the whole `if TYPE_CHECKING:` statement as type-checking only, `else:` included, and `import *`
     skips names that aren't available at runtime. pydantic 1.x's `StrictBool` and 2.x's `NaiveDatetime`, defined
-    for type checkers and again under `else:`, were missing from the package that star-imports them (DT-DATA-26)."""
+    for type checkers and again under `else:`, were missing from the package that star-imports them (DT-DATA-26).
+    An attribute assigned in both keeps griffe's first reading, the type checkers', so it is marked afterwards
+    (DT-DATA-109): pydantic's `JsonValue` read never seen."""
+
+    def on_members(self, *, node: ast.AST | griffe.ObjectNode, obj: griffe.Object, **kwargs: Any) -> None:
+        if isinstance(node, (ast.Module, ast.ClassDef)):
+            for name in _runtime_assigned(node.body):
+                member = obj.members.get(name)
+                if member is not None and not member.runtime:
+                    member.runtime = True
 
     def on_instance(self, *, node: ast.AST | griffe.ObjectNode, obj: griffe.Object, **kwargs: Any) -> None:
         if not obj.runtime and isinstance(node, ast.AST) and _in_type_checking_else(node):
@@ -4984,18 +5075,27 @@ _NOT_PLAIN_METHOD = frozenset({"property", "cached_property", "staticmethod", "c
 
 
 def _self_attributes(func: ast.FunctionDef | ast.AsyncFunctionDef, me: str) -> dict[str, ast.stmt]:
-    """The attributes a method's own body assigns on `me` (its first parameter), `me.x = ...` or `me.x: T = ...`,
-    each with its first assignment."""
+    """The attributes a method's own body assigns on `me` (its first parameter), `me.x = ...`, `me.x: T = ...` or
+    `me.a, (me.b, *me.c) = ...`, each with its first assignment."""
     found: dict[str, ast.stmt] = {}
     for st in _function_body(func):
         targets = (
             st.targets if isinstance(st, ast.Assign) else [st.target] if isinstance(st, ast.AnnAssign) else []
         )
         for target in targets:
-            for t in target.elts if isinstance(target, (ast.Tuple, ast.List)) else [target]:
+            for t in _targets(target):
                 if isinstance(t, ast.Attribute) and isinstance(t.value, ast.Name) and t.value.id == me:
                     found.setdefault(t.attr, st)
     return found
+
+
+def _targets(target: ast.expr) -> Iterator[ast.expr]:
+    """Each thing an assignment target binds: `self.a, (b, *self.c)` binds `self.a`, `b` and `self.c`."""
+    if isinstance(target, (ast.Tuple, ast.List)):
+        for part in target.elts:
+            yield from _targets(part)
+    else:
+        yield target.value if isinstance(target, ast.Starred) else target
 
 
 def _self_calls(func: ast.FunctionDef | ast.AsyncFunctionDef, me: str) -> list[str]:
@@ -5018,7 +5118,9 @@ class _HelperAttributes(griffe.Extension):
     `_eager_load_tzdata()` and read removed, a false break; starlette's `Response.raw_headers` (`init_headers()`),
     redis' `PubSub.channels` and aiohttp's `ClientRequest.headers` read missing. This follows `self.<method>(...)`
     calls from `__init__` to the class's own plain methods, and from those to others, and adds each attribute they
-    set on `self` that the class doesn't have, as griffe adds `__init__`'s. `made` collects their paths."""
+    set on `self` that the class doesn't have, as griffe adds `__init__`'s. It reads `__init__` itself too, as griffe
+    skips an assignment to several attributes at once (DT-DATA-109): huggingface_hub's `self.namespace,
+    self.repo_name = parsed.id.split("/")` read removed. `made` collects their paths."""
 
     def __init__(self, made: set[str]) -> None:
         super().__init__()
@@ -5040,7 +5142,7 @@ class _HelperAttributes(griffe.Extension):
         if init is None:
             return
         me = lambda func: (func.args.posonlyargs + func.args.args)[0].arg  # noqa: E731
-        todo, seen = _self_calls(init, me(init)), {"__init__"}
+        todo, seen = ["__init__"], set()
         while todo:
             name = todo.pop(0)
             if name in seen or name not in methods:
@@ -5481,6 +5583,7 @@ def build_snapshot(
     shared = (griffe.ModulesCollection(), griffe.LinesCollection()) if siblings else (None, None)
     made: set[str] = set()  # attributes DepTime's own readers add (DT-DATA-101, DT-DATA-102)
     paths = [str(search_path), *(str(root) for root, _ in siblings)]
+    packages: list[griffe.Module] = []
 
     def load(name: str, where: list[str]) -> griffe.Object | griffe.Alias:
         loaded = griffe.load(
@@ -5524,6 +5627,7 @@ def build_snapshot(
                 snap.errors.append(f"load {import_name}: {type(exc).__name__}: {exc}")
                 continue
             if isinstance(loaded, griffe.Module):
+                packages.append(loaded)
                 walker.module(loaded, import_name)
                 for module in _modules_of(loaded):
                     for alias, target in module_aliases(module).items():
@@ -5545,7 +5649,8 @@ def build_snapshot(
                 snap.errors.append(f"internal names of {import_name}: {type(exc).__name__}: {exc}")
         walker.record_member_classes()
         walker.record_private_classes()
-        apply_served(snap, served, search_path)
+        enumerated = apply_served(snap, served, search_path)
+        record_unseen(snap, packages, walker, enumerated)
         for path in [p for p in snap.bound if p in snap.symbols]:  # public under another walk
             del snap.bound[path]
         drop_params(snap, no_params)
@@ -5555,6 +5660,140 @@ def build_snapshot(
         _READINGS = None
         _clear_griffe_caches()
     return snap
+
+
+def _source_text(path: Path) -> str:
+    """The text of a `.py` file; empty for any other, and for one that can't be read."""
+    try:
+        return path.read_text(encoding="utf-8", errors="replace") if path.suffix == ".py" else ""
+    except OSError:
+        return ""
+
+
+def _function_at(
+    mod: griffe.Module, roots: Sequence[str], path: str
+) -> ast.FunctionDef | runtime_names.Outside | None:
+    """The source of the package's module-level function at `path`, for `runtime_names.read`."""
+    found = _object_at(mod, path)
+    if found is not None and found.is_function and isinstance(found.parent, griffe.Module):
+        tree = _source_tree(found.parent)
+        return next(
+            (
+                st
+                for st in (tree.body if tree is not None else [])
+                if isinstance(st, ast.FunctionDef) and st.name == found.name
+            ),
+            None,
+        )
+    if any(_within(path, root) for root in roots):
+        return None
+    return runtime_names.Outside(reads_only=path.split(".")[0] in STDLIB_MODULES)
+
+
+def record_unseen(
+    snap: ApiSnapshot, packages: Sequence[griffe.Module], walker: _Walker, enumerated: AbstractSet[str]
+) -> None:
+    """Fill `snap.unseen` (DT-DATA-108): where the release's own source says it has names the snapshot can't list, so
+    that a name missing there isn't read as gone. `enumerated`: modules whose names a coverage.toml `served` rule
+    lists (pillow's `setattr(module, item.name, item.value)` over its enums)."""
+    marks: dict[str, str] = {}  # module -> why
+    exact: dict[tuple[str, str], str] = {}  # (module, name) -> why
+    modules: dict[str, griffe.Module] = {}
+    starred: list[tuple[griffe.Module, str]] = []
+    for package in packages:
+        for mod in _modules_of(package):
+            modules[mod.path] = mod
+            if not isinstance(mod.filepath, Path) or _is_test_module(mod.path):
+                continue
+            text = _source_text(mod.filepath)
+            if "import *" in text:
+                starred.append((mod, text))
+            found = walker.runtime_names(mod)
+            if (found.binds or (found.generated and not _has_stub(mod))) and mod.path not in enumerated:
+                marks[mod.path] = "globals"
+            for target, names in found.sets.items():
+                owner = _module_at(mod, target)
+                if owner is None or owner.path == mod.path:
+                    continue
+                if names is None:
+                    marks.setdefault(owner.path, f"set-by:{mod.path}")
+                for name in names or ():
+                    exact.setdefault((owner.path, name), f"set-by:{mod.path}")
+            if found.optional and "__getattr__" in mod.members:
+                exact.update({(mod.path, name): "optional" for name in found.optional})
+    # What a module's `__getattr__` hands on to a marked one, and what `import *` brings from one, when no `__all__`
+    # says what that is.
+    forwards = [
+        (path, target.path)
+        for path, shim in walker.shims.items()
+        for forward in shim.forwards
+        if path in modules and (target := _module_at(modules[path], forward.module)) is not None
+    ]
+    todo = list(marks)
+    while todo:
+        source = modules.get(todo.pop(0))
+        if source is None:
+            continue
+        for path, target_path in forwards:
+            if target_path == source.path and path not in marks:
+                marks[path] = f"forward:{source.path}"
+                todo.append(path)
+        if walker.runtime_all.of(source).names is not None:
+            continue
+        for mod, text in starred:
+            if mod.path in marks or source.name not in text:
+                continue
+            stars = (_module_at(mod, star) for star in walker.runtime_all.of(mod).stars)
+            if any(target is not None and target.path == source.path for target in stars):
+                marks[mod.path] = f"star:{source.path}"
+                todo.append(mod.path)
+    for path, why in _unparsed(packages, modules, snap).items():
+        snap.errors.append(why)
+        snap.unseen[path] = "unparsed"
+    if not marks and not exact:
+        return
+    named: dict[str, list[tuple[str, str]]] = {}
+    for (home, name), why in exact.items():
+        if name.isidentifier() and not name.startswith("_"):
+            named.setdefault(home, []).append((name, why))
+    for path, rec in list(snap.symbols.items()):
+        if rec.kind != "module":
+            continue
+        home = rec.canonical or path
+        if home in marks:
+            snap.unseen[path] = marks[home]
+        for name, why in named.get(home, ()):
+            child = f"{path}.{name}"
+            if not any(child in records for records in (snap.symbols, snap.bound, snap.internal)):
+                snap.unseen[child] = why
+
+
+def _unparsed(
+    packages: Sequence[griffe.Module], modules: AbstractSet[str] | dict[str, Any], snap: ApiSnapshot
+) -> dict[str, str]:
+    """The packages' public modules that didn't load because this Python can't parse their file, with the error. griffe
+    leaves such a module out and says nothing, so its names read removed (DT-DATA-110)."""
+    out: dict[str, str] = {}
+    for package in packages:
+        if not package.is_init_module or not isinstance(package.filepath, Path):
+            continue
+        base = package.filepath.parent
+        for file in sorted(base.rglob("*.py")):
+            parts = [package.path, *file.relative_to(base).with_suffix("").parts]
+            path, parent = ".".join(parts), ".".join(parts[:-1])
+            if path in modules or parent not in modules or not parts[-1].isidentifier():
+                continue
+            if _is_test_module(path) or any(p.startswith("_") for p in parts):
+                continue
+            if any(_within(path, skip) for skip in snap.namespace_skip):
+                continue
+            try:
+                _quiet_parse(file.read_text(encoding="utf-8", errors="replace"))
+            except (SyntaxError, ValueError) as exc:
+                out[path] = f"parse {path}: {type(exc).__name__}: {exc}"
+            except OSError:
+                continue
+    return out
 
 
 def mark_indirect(snap: ApiSnapshot, made: AbstractSet[str]) -> None:
@@ -5678,13 +5917,14 @@ def _part_pattern(pattern: str) -> re.Pattern[str]:
     return re.compile(re.sub(r"\\\{(\w+)\\\}", r"(?P<\1>[^.]+)", re.escape(pattern)))
 
 
-def apply_served(snap: ApiSnapshot, rules: Sequence[ServedRule], root: Path) -> None:
+def apply_served(snap: ApiSnapshot, rules: Sequence[ServedRule], root: Path) -> set[str]:
     """Bind the names coverage.toml's `served` rules say the release serves through its import machinery
     (DT-DATA-52), in order, to the records of what they serve: transformers 5.0 serves
     `transformers.tokenization_utils.PreTrainedTokenizer` and `transformers.BertTokenizerFast`, though no module
     binds either. A rule holds in a release whose `file` matches its `when`. Names the release has as public API
-    stay as they are."""
+    stay as they are. Returns the modules whose run-time names a `members_of` rule lists."""
     snap.served = [rule.as_dict() for rule in rules]
+    enumerated: set[str] = set()
     for rule in rules:
         try:
             text = (root / rule.file).read_text(encoding="utf-8", errors="replace")
@@ -5694,7 +5934,7 @@ def apply_served(snap: ApiSnapshot, rules: Sequence[ServedRule], root: Path) -> 
             continue
         names = {**snap.bound, **snap.symbols}
         if rule.members_of:
-            _serve_members(snap, rule, names)
+            enumerated |= _serve_members(snap, rule, names)
             continue
         children: dict[str, list[str]] = {}
         for path in names:
@@ -5773,17 +6013,22 @@ def apply_served(snap: ApiSnapshot, rules: Sequence[ServedRule], root: Path) -> 
                 for child in children.get(path, ()):
                     if child.endswith(rule.ending) and names[child].kind != "module":
                         bind(child + rule.add, names[child])
+    return enumerated
 
 
-def _serve_members(snap: ApiSnapshot, rule: ServedRule, names: dict[str, SymbolRecord]) -> None:
+def _serve_members(snap: ApiSnapshot, rule: ServedRule, names: dict[str, SymbolRecord]) -> set[str]:
     """A `members_of` rule: each public member of each class it names in a module it matches, as a name of that
     module, after `prefix` (DT-DATA-86: pillow's `setattr(module, item.name, item.value)` over `Resampling` binds
     `PIL.Image.LANCZOS`). The module sets them on import, so they are public API, recorded as an assignment
-    `LANCZOS = 1` would be. A name the module binds itself stays as it is."""
+    `LANCZOS = 1` would be. A name the module binds itself stays as it is. With `message`, the module's
+    `__getattr__` serves them with that warning (Pillow 9's `ImageFont.LAYOUT_BASIC`, DT-DATA-111). Returns the
+    modules it matches."""
     modules = [_part_pattern(m) for m in rule.modules]
+    matched: set[str] = set()
     for path, rec in list(names.items()):
         if rec.kind != "module" or not any(m.fullmatch(path) for m in modules):
             continue
+        matched.add(rec.canonical or path)
         for cls in rule.members_of:
             found = names.get(f"{path}.{cls}")
             if found is None or found.kind != "class":
@@ -5796,13 +6041,18 @@ def _serve_members(snap: ApiSnapshot, rule: ServedRule, names: dict[str, SymbolR
                 members = [r for p, r in names.items() if p.startswith(below) and "." not in p[len(below) :]]
             start = rule.prefix.replace("{class}", cls)
             for member in members:
-                leaf = start + member.path.rpartition(".")[2]
+                last = member.path.rpartition(".")[2]
+                leaf = start + last
                 name = f"{path}.{leaf}"
                 if member.kind != "attribute" or leaf.startswith("_") or name in snap.symbols:
                     continue
-                snap.symbols[name] = SymbolRecord(path=name, kind="attribute", canonical=name)
+                message = (
+                    rule.message.replace("{name}", leaf).replace("{class}", cls).replace("{member}", last)
+                )
+                snap.symbols[name] = SymbolRecord(name, "attribute", name, deprecated=message or None)
                 snap.bound.pop(name, None)
                 snap.internal.pop(name, None)
+    return matched
 
 
 def _literal_table(file: Path, name: str) -> list[tuple[str, str]]:

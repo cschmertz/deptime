@@ -125,6 +125,16 @@ In order. The first line of each phase is what it delivers.
   never the current directory (Windows), and git ignores the project's settings that name a program. The plugin's hint
   quotes nothing from the output.
 
+**Index format 33: names a library makes while it runs (2026-12-22)**
+- [x] **DT-DATA-108**: the index records where a release binds names its source doesn't spell out (protobuf modules,
+  matplotlib's `cm`, instructor's optional clients), so a name missing there reads `unknown` with no list by hand.
+  Closes DT-DATA-51. coverage.toml's `[[package.unseen]]` entries it replaces go once the new index is live.
+- [x] **DT-DATA-109**: more of the source is read: attributes set by unpacking in `__init__`, names assigned again for
+  runtime under `else:` of `if TYPE_CHECKING:`, `from x import y as y` beside `__all__` (`openai.chat`), a test helper
+  module a package ships (`aiohttp.test_utils`), a metaclass's methods.
+- [x] **DT-DATA-110**: a module the build's Python can't parse is recorded and reads `unknown`; it vanished silently.
+- [x] **DT-DATA-111**: Pillow 9's `ImageFont.LAYOUT_BASIC` and the other 22 old constants, with their replacements.
+
 **Keywords that go into a catch-all, found by #89 (2026-12-12)**
 - [x] **DT-QA-30**: how often real code passes a keyword a function takes only through `**kwargs` (which DepTime
   counts as accepted), what that hides, and what a "can't tell" answer or a "warning gone" rule would change;
@@ -481,7 +491,6 @@ Known gaps, most with a case kept as `known_gap` in the benchmark. None is sched
 
 | ID | Gap | Fix is in |
 |---|---|---|
-| DT-DATA-51 | Names computed at import time read `missing` unless coverage.toml lists them (DT-CORE-102); reading them from the source would need no list | extraction |
 | DT-DATA-75 | Names in compiled extension modules read `missing` (scikit-learn's `tree._tree`) | extraction |
 | DT-DATA-77 | A keyword only a decorator takes reads `never_existed` (huggingface_hub's `use_auth_token`) | extraction |
 | DT-DATA-73 | matplotlib 3.10's `cm.ScalarMappable` reads private, so its members read `unknown` (missing before DT-CORE-102) | extraction |

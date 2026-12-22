@@ -61,6 +61,18 @@ are data: they can grow in any release.)
 
 ## [Unreleased]
 
+### Fixed
+- **Names a library makes while it runs aren't called gone** (DT-DATA-108). The index now records where a release binds
+  names its source doesn't spell out, so `matplotlib.cm.viridis` at 3.8 or a protobuf message in `qdrant_client.grpc`
+  at 1.16.0 reads "can't tell" instead of missing, in any library, not only those listed by hand. It needs the next index
+  build.
+- **More names are found** (DT-DATA-109, with the next index build): attributes set by unpacking in `__init__`
+  (huggingface_hub's `RepoUrl.repo_name`), `pydantic.JsonValue`, `dspy.cache`, `openai.chat` and the module-level
+  client's other names, `aiohttp.test_utils`, `PointStruct` in `qdrant_client.grpc` from 1.16.1, methods a class gets from
+  its metaclass (django's `Model.add_to_class`), and Pillow 9's `ImageFont.LAYOUT_BASIC` with its replacement
+  (DT-DATA-111).
+- A module the index build couldn't parse reads "can't tell", not removed (DT-DATA-110).
+
 ## [1.5.1] - 2026-12-22
 
 Fixes for Windows, and one way of starting `git` and `gh`. Nothing is added, renamed or removed. Update if you run

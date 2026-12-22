@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS releases (
   namespaces  TEXT,                        -- JSON array of its namespace packages (DT-CORE-32)
   module_aliases TEXT,                     -- JSON object, sys.modules alias -> module (DT-DATA-52)
   star_sources TEXT,                       -- JSON object, module -> the unread modules it star-imports (DT-DATA-56)
+  unseen      TEXT,                        -- JSON object, module or name the index can't list -> why (DT-DATA-108)
   PRIMARY KEY (package, version),
   UNIQUE (package, ordinal)
 );

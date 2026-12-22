@@ -46,6 +46,7 @@ DepTime is **local-first** ([ADR 0007](adr/0007-open-source-local-first.md)). Th
 | `deptime/coverage.toml` | Packages, import names, tiers, version policy (shipped inside the wheel) |
 | `deptime/ingest/pypi.py` | PEP 691 client, version policy, artifact choice, download, safe extraction |
 | `deptime/ingest/snapshot.py` | griffe → `ApiSnapshot`: public import paths, kinds, params, deprecation text |
+| `deptime/ingest/runtime_names.py` | Where a module binds names its source doesn't spell out, so the index can say it can't list them |
 | `deptime/ingest/diff.py`, `replacements.py` | Change events; "use X instead" mining, including at parameter level |
 | `deptime/ingest/pipeline.py` | One package end to end; snapshot cache; rebuilds its indexed releases from cache when PyPI is down; never wipes on empty runs |
 | `deptime/index/schema.sql`, `store.py` | SQLite schema (span encoding), atomic per-package rebuild, read queries |

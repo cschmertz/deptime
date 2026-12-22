@@ -215,6 +215,7 @@ ASSEMBLY_SOURCES = (
     "ingest/diff.py",
     "ingest/pipeline.py",
     "ingest/replacements.py",
+    "ingest/runtime_names.py",
     "ingest/snapshot.py",
 )
 

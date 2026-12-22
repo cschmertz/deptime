@@ -131,7 +131,9 @@ class ServedRule:
       `pydantic/_migration.py`, with a warning that it moved;
     - in each module `modules` matches, each public member of each class `members_of` names there, as a name of
       the module, `prefix` before it (`{class}` is the class's name): pillow binds `PIL.Image.LANCZOS` and
-      `PIL.DdsImagePlugin.DDSD_CAPS` with `setattr(module, ..., item.value)` over its enums (DT-DATA-86).
+      `PIL.DdsImagePlugin.DDSD_CAPS` with `setattr(module, ..., item.value)` over its enums (DT-DATA-86). With
+      `message` as their deprecation (DT-DATA-111), `{name}` the name served, `{class}` and `{member}` where it
+      lives: Pillow 9 serves `ImageFont.LAYOUT_BASIC` through `__getattr__`, warning to use `Layout.BASIC`.
     Assembly counts a served name as public only where some release has it as public API, except a
     `members_of` name: the module sets it on import, every time, so it is public API where it is served.
     """
@@ -154,8 +156,14 @@ class ServedRule:
         re.compile(self.when)
         if self.members_of or self.prefix:
             others = (self.module, self.serves, self.ending, self.add, self.table, self.value, self.target)
-            if not (self.members_of and self.modules) or any(others) or self.message:
-                raise ValueError(f"served rule with `members_of` needs `modules`, `prefix` at most: {self}")
+            if not (self.members_of and self.modules) or any(others):
+                raise ValueError(
+                    f"served rule with `members_of` takes `modules`, `prefix`, `message`: {self}"
+                )
+            if not {*re.findall(r"\{(\w+)\}", self.message)} <= {"name", "class", "member"}:
+                raise ValueError(
+                    f"served rule's `message` fills in `{{name}}`, `{{class}}`, `{{member}}`: {self}"
+                )
             if not all(re.fullmatch(r"[A-Za-z_]\w*", c) for c in self.members_of):
                 raise ValueError(f"served rule's `members_of` names classes in the module: {self}")
             if not re.fullmatch(r"(?:\w|\{class\})*", self.prefix):

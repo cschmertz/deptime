@@ -475,7 +475,81 @@ when = 'setattr\(module, (?:"DDPF_" \+ |f"DDPF_\{)item\d?\.name'
 modules = ["PIL.DdsImagePlugin"]
 members_of = ["DDSD", "DDSCAPS", "DDSCAPS2", "DDPF"]
 prefix = "{class}_"
-# The constants Pillow 9 kept, with a warning, for the enums that replaced them; 10.0 removed them.
+# The constants Pillow 9 kept for the enums that replaced them: each module's `__getattr__` serves them, with this
+# warning (`deprecate(f"{prefix}{name}", 10, f"{enum.__name__}.{name}")`). 10.0 removed them.
+[[package.served]]
+file = "PIL/ImageFont.py"
+when = 'def __getattr__\(name\):\s+for enum, prefix in \{[^}]*\bLayout: "LAYOUT_"'
+modules = ["PIL.ImageFont"]
+members_of = ["Layout"]
+prefix = "LAYOUT_"
+message = "{name} is deprecated and will be removed in Pillow 10 (2023-07-01). Use {class}.{member} instead."
+
+[[package.served]]
+file = "PIL/ImageCms.py"
+when = 'def __getattr__\(name\):\s+for enum, prefix in \{[^}]*\bIntent: "INTENT_"'
+modules = ["PIL.ImageCms"]
+members_of = ["Intent"]
+prefix = "INTENT_"
+message = "{name} is deprecated and will be removed in Pillow 10 (2023-07-01). Use {class}.{member} instead."
+
+[[package.served]]
+file = "PIL/ImageCms.py"
+when = 'def __getattr__\(name\):\s+for enum, prefix in \{[^}]*\bDirection: "DIRECTION_"'
+modules = ["PIL.ImageCms"]
+members_of = ["Direction"]
+prefix = "DIRECTION_"
+message = "{name} is deprecated and will be removed in Pillow 10 (2023-07-01). Use {class}.{member} instead."
+
+[[package.served]]
+file = "PIL/PngImagePlugin.py"
+when = 'def __getattr__\(name\):\s+for enum, prefix in \{[^}]*\bDisposal: "APNG_DISPOSE_"'
+modules = ["PIL.PngImagePlugin"]
+members_of = ["Disposal"]
+prefix = "APNG_DISPOSE_"
+message = "{name} is deprecated and will be removed in Pillow 10 (2023-07-01). Use {class}.{member} instead."
+
+[[package.served]]
+file = "PIL/PngImagePlugin.py"
+when = 'def __getattr__\(name\):\s+for enum, prefix in \{[^}]*\bBlend: "APNG_BLEND_"'
+modules = ["PIL.PngImagePlugin"]
+members_of = ["Blend"]
+prefix = "APNG_BLEND_"
+message = "{name} is deprecated and will be removed in Pillow 10 (2023-07-01). Use {class}.{member} instead."
+
+[[package.served]]
+file = "PIL/BlpImagePlugin.py"
+when = 'def __getattr__\(name\):\s+for enum, prefix in \{[^}]*\bFormat: "BLP_FORMAT_"'
+modules = ["PIL.BlpImagePlugin"]
+members_of = ["Format"]
+prefix = "BLP_FORMAT_"
+message = "{name} is deprecated and will be removed in Pillow 10 (2023-07-01). Use {class}.{member} instead."
+
+[[package.served]]
+file = "PIL/BlpImagePlugin.py"
+when = 'def __getattr__\(name\):\s+for enum, prefix in \{[^}]*\bEncoding: "BLP_ENCODING_"'
+modules = ["PIL.BlpImagePlugin"]
+members_of = ["Encoding"]
+prefix = "BLP_ENCODING_"
+message = "{name} is deprecated and will be removed in Pillow 10 (2023-07-01). Use {class}.{member} instead."
+
+[[package.served]]
+file = "PIL/BlpImagePlugin.py"
+when = 'def __getattr__\(name\):\s+for enum, prefix in \{[^}]*\bAlphaEncoding: "BLP_ALPHA_ENCODING_"'
+modules = ["PIL.BlpImagePlugin"]
+members_of = ["AlphaEncoding"]
+prefix = "BLP_ALPHA_ENCODING_"
+message = "{name} is deprecated and will be removed in Pillow 10 (2023-07-01). Use {class}.{member} instead."
+
+[[package.served]]
+file = "PIL/FtexImagePlugin.py"
+when = 'def __getattr__\(name\):\s+for enum, prefix in \{[^}]*\bFormat: "FORMAT_"'
+modules = ["PIL.FtexImagePlugin"]
+members_of = ["Format"]
+prefix = "FORMAT_"
+message = "{name} is deprecated and will be removed in Pillow 10 (2023-07-01). Use {class}.{member} instead."
+
+# The same names, for an index from before format 33, which has no rows for them.
 [[package.unseen]]
 names = [
     "PIL.ImageFont.LAYOUT_BASIC",

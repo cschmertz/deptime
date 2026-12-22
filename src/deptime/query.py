@@ -309,6 +309,34 @@ class _Unread:
     at: str  # the module or name the reason is about
     exact: bool = False  # the release has this very name, by its source
     companion: str | None = None  # another distribution installs it: a sentence on what to install
+    marked: bool = False  # the index says so, not coverage.toml
+
+
+@dataclass(frozen=True)
+class _Listed:
+    """A name, or a module above it, that something lists as holding names the index can't see: coverage.toml
+    (`[[package.unseen]]`), or, when `marked`, the release's own source as the index read it (DT-DATA-108)."""
+
+    at: str
+    why: str
+    install: str = ""
+    marked: bool = False
+
+
+def _marked_why(reason: str) -> str:
+    """What an index's `unseen` reason means, as a clause about the module or name it is for."""
+    kind, _, other = reason.partition(":")
+    if kind == "star":
+        return f"it star-imports `{other}`, whose code binds names while it runs"
+    if kind == "forward":
+        return f"it passes names on to `{other}`, whose code binds names while it runs"
+    if kind == "set-by":
+        return f"importing `{other}` is what puts names there"
+    return {
+        "optional": "the package offers it only when a check made at import passes, usually that an optional"
+        " dependency is installed",
+        "unparsed": "its file uses syntax that the Python that built the index can't parse",
+    }.get(kind, "its code binds names while it runs, without spelling them out")
 
 
 def _event_key(row: Mapping) -> tuple:
@@ -913,7 +941,7 @@ class DepTime:
                     latest_indexed_version=latest["version"],
                     present_in_latest=runs[-1]["last_ordinal"] == latest["ordinal"],
                     note=f"By its source, {name} has {full} in these releases, but the index can't see it:"
-                    f" {spec.unseen_name(full, last)[1].why}.",
+                    f" {self._why_unlisted(name, spec, full, runs[-1]['last_ordinal'])}.",
                 )
             if now is not None and now.status != "missing":
                 present = now.status == "present"
@@ -1129,7 +1157,9 @@ class DepTime:
     ) -> _Unread | None:
         """`_hidden` at the release, unless the index saw the package drop the name while it could still see it: then
         it really went. langgraph dropped `prebuilt.create_agent_executor` long before 0.3 moved `langgraph.prebuilt`
-        to a distribution of its own."""
+        to a distribution of its own. Nor when the module already bound names at run time in the last release that had
+        the name (DT-DATA-108): matplotlib's `cm.get_cmap` was written out beside the colormaps `cm` copies in, and
+        3.9 took it out."""
         assert self.store is not None
         unread = self._hidden(name, spec, row, full, nearest)
         if unread is None:
@@ -1138,7 +1168,36 @@ class DepTime:
         past = [s["last_ordinal"] for s in rows if s["last_ordinal"] < row["ordinal"]]
         if past and self._hidden(name, spec, self._release_at(name, max(past) + 1), full) is None:
             return None
+        if (
+            past
+            and unread.marked
+            and any(full.startswith(m + ".") for m in self.store.unseen(name, max(past)))
+        ):
+            return None
         return unread
+
+    def _unseen_entry(
+        self,
+        name: str,
+        spec: PackageSpec,
+        path: str,
+        row: sqlite3.Row,
+        marks: Mapping[str, str] | None = None,
+    ) -> _Listed | None:
+        """What lists `path`, or the nearest module or name above it, as unseen at the release: coverage.toml, whose
+        words come first, or the index. `marks`: the release's own, when the caller has read them."""
+        assert self.store is not None
+        by_hand = spec.unseen_name(path, row["version"])
+        marks = self.store.unseen(name, row["ordinal"]) if marks is None else marks
+        at = max((m for m in marks if path == m or path.startswith(m + ".")), key=len, default=None)
+        if by_hand is not None and (at is None or len(by_hand[0]) >= len(at)):
+            return _Listed(by_hand[0], by_hand[1].why, by_hand[1].install)
+        return None if at is None else _Listed(at, _marked_why(marks[at]), marked=True)
+
+    def _why_unlisted(self, name: str, spec: PackageSpec, path: str, ordinal: int) -> str:
+        """Why the index has no row for `path` in a release `_unlisted_runs` gives."""
+        listed = self._unseen_entry(name, spec, path, self._release_at(name, ordinal))
+        return listed.why if listed is not None else ""
 
     def _hidden(
         self,
@@ -1150,7 +1209,8 @@ class DepTime:
     ) -> _Unread | None:
         """Why a path with no row at the release may be there all the same (DT-CORE-102), or None:
         - coverage.toml lists it (or a module above it) as a name the index can't see at this release, or as another
-          distribution's (`[[package.unseen]]`), unless the index has something nearer the path to read;
+          distribution's (`[[package.unseen]]`), or the index itself does (DT-DATA-108), unless the index has something
+          nearer the path to read;
         - extraction skips it: a module named like a test (aiohttp's `test_utils`), or a folder without an
           `__init__.py` under a `namespace_skip` module (litellm's proxy), if no release has a row for it;
         - it is under a namespace package that another distribution installs modules into (`_namespace`)."""
@@ -1169,21 +1229,21 @@ class DepTime:
                 return None
         prefix, span = nearest
         version = row["version"]
-        listed = spec.unseen_name(full, version)
-        if listed is not None and len(listed[0]) >= len(prefix):
-            at, rule = listed
-            if rule.install:
+        listed = self._unseen_entry(name, spec, full, row)
+        if listed is not None and len(listed.at) >= len(prefix):
+            at = listed.at
+            if listed.install:
                 return _Unread(
-                    f"`{rule.install}` installs `{at}`, a separate distribution; {name} {version} itself doesn't"
+                    f"`{listed.install}` installs `{at}`, a separate distribution; {name} {version} itself doesn't"
                     " have it",
                     at,
-                    companion=f"`{at}` comes from a separate distribution: install `{rule.install}`.",
+                    companion=f"`{at}` comes from a separate distribution: install `{listed.install}`.",
                 )
             if at == full:
-                return _Unread(
-                    f"the index can't see it at {version}, which doesn't mean it's gone: {rule.why}", at, True
-                )
-            return _Unread(f"the index can't see what `{at}` has at {version}: {rule.why}", at)
+                hint = f"the index can't see it at {version}, which doesn't mean it's gone: {listed.why}"
+                return _Unread(hint, at, exact=True, marked=listed.marked)
+            hint = f"the index can't see what `{at}` has at {version}: {listed.why}"
+            return _Unread(hint, at, marked=listed.marked)
         if span["kind"] != "module":
             return None
         child = f"{prefix}.{parts[prefix.count('.') + 1]}"
@@ -1216,14 +1276,17 @@ class DepTime:
 
     def _unlisted_runs(self, name: str, spec: PackageSpec, path: str) -> list[dict]:
         """The releases that have `path` itself though the index has no row for it (coverage.toml's
-        `[[package.unseen]]`), as rows shaped like the index's, one for each run of releases."""
+        `[[package.unseen]]`, or the index's own `unseen`), as rows shaped like the index's, one for each run of
+        releases."""
         assert self.store is not None
-        if not any(path in rule.names and not rule.install for rule in spec.unseen):
+        marked = set(self.store.unseen_ordinals(name, path))
+        if not marked and not any(path in rule.names and not rule.install for rule in spec.unseen):
             return []
         runs: list[dict] = []
         for r in self.store.releases(name):
-            listed = spec.unseen_name(path, r["version"])
-            if listed is None or listed[0] != path or listed[1].install:
+            by_hand = spec.unseen_name(path, r["version"])
+            by_hand = by_hand is not None and by_hand[0] == path and not by_hand[1].install
+            if not by_hand and r["ordinal"] not in marked:
                 continue
             if self.store.span_at(name, path, r["ordinal"]) is not None:
                 continue
@@ -1619,8 +1682,8 @@ class DepTime:
                     seen = f"seen in {self._version(name, spans[0]['first_ordinal'])}..{self._version(name, max(s['last_ordinal'] for s in spans))}"
                 elif runs := self._unlisted_runs(name, spec, full):
                     has = f"{self._version(name, runs[0]['first_ordinal'])}..{self._version(name, runs[-1]['last_ordinal'])}"
-                    why = spec.unseen_name(full, self._version(name, runs[-1]["last_ordinal"]))
-                    seen = f"in {has} only, where the index can't see it: {why[1].why}"
+                    why = self._why_unlisted(name, spec, full, runs[-1]["last_ordinal"])
+                    seen = f"in {has} only, where the index can't see it: {why}"
                 else:
                     seen = "never seen in any indexed release"
                 repl = [
@@ -1890,7 +1953,8 @@ class DepTime:
             rows = kept
         filled: dict[str, _Unread] = {}
         spaces, there = self.store.namespaces(name, hi["ordinal"]), {}
-        kept = [r for r in rows if not self._namespace_filled(name, r, hi, spaces, there, filled)]
+        marks = self.store.unseen(name, hi["ordinal"])
+        kept = [r for r in rows if not self._namespace_filled(name, r, hi, spaces, there, filled, marks)]
         total -= len(rows) - len(kept)
         rows = kept
         built = [self._event(name, r, affects.get(_event_key(r))) for r in rows]
@@ -2075,17 +2139,19 @@ class DepTime:
         spaces: set[str],
         there: dict[str, bool],
         filled: dict[str, _Unread],
+        marks: Mapping[str, str],
     ) -> bool:
         """A `removed` event for a name the release that dropped it, and the `to` release, may both still have, as
         check_symbols reads them (`_unread`): langgraph 0.3.1 moved `langgraph.prebuilt` to langgraph-prebuilt, which
         langgraph requires and which installs it into `langgraph` (DT-CORE-41); instructor 1.15.3 took to binding
         `from_anthropic` at run time (DT-CORE-102). Records what the reason is about, and the reason, in `filled`.
-        `spaces` are the `to` release's namespace packages, and `there` remembers which modules it has."""
+        `spaces` are the `to` release's namespace packages, `marks` its `unseen`, and `there` remembers which modules
+        it has."""
         assert self.store is not None
         if row["kind"] != "removed":
             return False
         spec, path = self._spec(name), row["path"]
-        if spec.unseen_name(path, hi["version"]) is None:
+        if self._unseen_entry(name, spec, path, hi, marks) is None:
             # Else only a module directly in a namespace package can have moved out, and only if it's gone.
             if not spaces:
                 return False
@@ -4019,13 +4085,13 @@ class DepTime:
         if has(ordinal) is None:
             unread = self._unread(name, spec, rels[ordinal], path)
             if unread is not None and unread.exact:
-                _, rule = spec.unseen_name(path, rels[ordinal]["version"])
+                why = self._why_unlisted(name, spec, path, ordinal)
                 return Finding(
                     **base,
                     issue="present_in_installed_version",
                     confidence="low",
                     explanation=f"{name} {rels[ordinal]['version']} has {path} by its source, though the index can't see it:"
-                    f" {rule.why}. So the version is an unlikely cause: check what that needs, then for a different"
+                    f" {why}. So the version is an unlikely cause: check what that needs, then for a different"
                     " interpreter/venv or a shadowing local module.",
                 )
             # What only an attribute can be reached through (a base class, a runtime object) says nothing of a module.

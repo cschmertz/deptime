@@ -1027,6 +1027,46 @@ def test_members_of_classes_a_module_binds_on_import_are_public_names_of_the_mod
     assert [r.status for r in results] == ["present", "present"]
 
 
+def test_an_old_constant_served_with_a_warning_is_deprecated_and_names_its_replacement(tmp_path):
+    """Q10 of the 12-21 audit: Pillow 9's `ImageFont.LAYOUT_BASIC` works, with a warning; 10.0 removed it."""
+    font = "from enum import IntEnum\n\n\nclass Layout(IntEnum):\n    BASIC = 0\n    RAQM = 1\n"
+    served = (
+        "\n\ndef __getattr__(name):\n    for enum, prefix in {Layout: 'LAYOUT_'}.items():\n"
+        "        if name.startswith(prefix):\n            name = name[len(prefix) :]\n"
+        "            if name in enum.__members__:\n                deprecate(name)\n"
+        "                return enum[name]\n    raise AttributeError(name)\n"
+    )
+    rules = (
+        ServedRule(
+            file="pil/font.py",
+            when="Layout: 'LAYOUT_'",
+            modules=("pil.font",),
+            members_of=("Layout",),
+            prefix="LAYOUT_",
+            message="{name} is deprecated and will be removed in Pillow 10. Use {class}.{member} instead.",
+        ),
+    )
+    files = {
+        "9.5": {"pil/__init__.py": "", "pil/font.py": font + served},
+        "10.0": {"pil/__init__.py": "", "pil/font.py": font},
+    }
+    old, new = _snapshots(tmp_path, files, "pil", rules)
+    assert (
+        old.symbols["pil.font.LAYOUT_BASIC"].deprecated
+        == "LAYOUT_BASIC is deprecated and will be removed in Pillow 10. Use Layout.BASIC instead."
+    )
+    store = IndexStore.memory()
+    spec = PackageSpec(name="pil", import_names=("pil",), tier="B", served=rules)
+    store.rebuild_package(spec, [old, new])
+    dt = DepTime(store, Coverage(POLICY, (spec,)))
+    then, gone = (
+        dt.check_symbols("pil", v, [SymbolQuery(path="pil.font.LAYOUT_RAQM")]).results[0]
+        for v in ("9.5", "10.0")
+    )
+    assert (then.status, gone.status) == ("present", "missing")
+    assert "Layout.RAQM" in then.deprecated and "pil.font.Layout.RAQM" in gone.hint
+
+
 def test_a_rule_without_the_newer_fields_records_as_before():
     """A snapshot rebuilds when its rules' records change: a package whose rules don't use `members_of` keeps
     its snapshots."""
@@ -1054,10 +1094,11 @@ def test_a_rule_without_the_newer_fields_records_as_before():
         {"modules": ("pil",), "members_of": ("Resampling",), "ending": "T", "add": "F"},
         {"modules": ("pil",), "members_of": ("pil.Resampling",)},  # a class's name, not a path
         {"modules": ("pil",), "members_of": ("Resampling",), "prefix": "{name}_"},
+        {"modules": ("pil",), "members_of": ("Resampling",), "message": "{key} moved"},
         {"module": "pil.a", "serves": "pil.b", "members_of": ("Resampling",)},
     ],
 )
-def test_a_served_rule_with_members_of_takes_modules_and_a_prefix(fields):
+def test_a_served_rule_with_members_of_takes_modules_a_prefix_and_a_message(fields):
     with pytest.raises(ValueError):
         ServedRule(file="pil/image.py", when="x", **fields)
 

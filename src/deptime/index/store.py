@@ -663,7 +663,8 @@ class IndexStore:
                 "namespaces",
                 "module_aliases",
                 "star_sources",
-            ):  # DT-CORE-32, DT-DATA-52, DT-DATA-56
+                "unseen",
+            ):  # DT-CORE-32, DT-DATA-52, DT-DATA-56, DT-DATA-108
                 if column not in releases:
                     self.conn.execute(f"ALTER TABLE releases ADD COLUMN {column} TEXT")
             if "external" not in {r[1] for r in self.conn.execute("PRAGMA table_info(classes)")}:
@@ -756,6 +757,7 @@ class IndexStore:
                     json.dumps(snap.namespaces) if snap.namespaces else None,
                     json.dumps(snap.module_aliases, sort_keys=True) if snap.module_aliases else None,
                     json.dumps(snap.star_sources, sort_keys=True) if snap.star_sources else None,
+                    json.dumps(snap.unseen, sort_keys=True) if snap.unseen else None,
                 )
             )
             for path, rec in snap.symbols.items():
@@ -933,7 +935,8 @@ class IndexStore:
             )
             self.conn.executemany(
                 "INSERT INTO releases(package, version, ordinal, released_at, source_file, error_count, requires,"
-                " project_urls, namespaces, module_aliases, star_sources) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " project_urls, namespaces, module_aliases, star_sources, unseen)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 release_rows,
             )
             self.conn.executemany(
@@ -1102,6 +1105,7 @@ class IndexStore:
         namespaces = rel["namespaces"] if "namespaces" in rel.keys() else None  # noqa: SIM118
         aliases = rel["module_aliases"] if "module_aliases" in rel.keys() else None  # noqa: SIM118
         stars = rel["star_sources"] if "star_sources" in rel.keys() else None  # noqa: SIM118
+        unseen = rel["unseen"] if "unseen" in rel.keys() else None  # noqa: SIM118
         return ApiSnapshot(
             spec.name,
             version,
@@ -1116,6 +1120,7 @@ class IndexStore:
             namespaces=json.loads(namespaces) if namespaces else [],
             module_aliases=json.loads(aliases) if aliases else {},
             star_sources=json.loads(stars) if stars else {},
+            unseen=json.loads(unseen) if unseen else {},
         )
 
     def declared_dependencies(self, name: str, ordinal: int | None = None) -> set[str]:
@@ -1178,14 +1183,28 @@ class IndexStore:
         found = self._release_json(name, ordinal, "star_sources")
         return found if isinstance(found, dict) else {}
 
+    def unseen(self, name: str, ordinal: int) -> dict[str, str]:
+        """Where the release has names the index can't list, module or name -> why, as `ApiSnapshot.unseen` writes it
+        (DT-DATA-108); empty in an index from before it was recorded."""
+        found = self._release_json(name, ordinal, "unseen")
+        return found if isinstance(found, dict) else {}
+
+    def unseen_ordinals(self, name: str, path: str) -> list[int]:
+        """The releases whose `unseen` lists `path` itself."""
+        return self._ordinals_with_key(name, "unseen", path)
+
     def module_alias_ordinals(self, name: str, path: str) -> list[int]:
         """The releases in which `sys.modules` made `path` importable as another module (DT-DATA-52)."""
-        if "module_aliases" not in {r[1] for r in self.conn.execute("PRAGMA table_info(releases)")}:
+        return self._ordinals_with_key(name, "module_aliases", path)
+
+    def _ordinals_with_key(self, name: str, column: str, key: str) -> list[int]:
+        """The releases whose JSON object in `column` has `key`; none in an index without the column."""
+        if column not in {r[1] for r in self.conn.execute("PRAGMA table_info(releases)")}:
             return []
         rows = self.conn.execute(
-            "SELECT ordinal FROM releases WHERE package = ? AND module_aliases IS NOT NULL"
-            " AND EXISTS (SELECT 1 FROM json_each(module_aliases) WHERE key = ?) ORDER BY ordinal",
-            (name, path),
+            f"SELECT ordinal FROM releases WHERE package = ? AND {column} IS NOT NULL"
+            f" AND EXISTS (SELECT 1 FROM json_each({column}) WHERE key = ?) ORDER BY ordinal",
+            (name, key),
         )
         return [r[0] for r in rows]
 

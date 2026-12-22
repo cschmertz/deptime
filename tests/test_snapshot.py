@@ -3610,11 +3610,11 @@ def test_a_metaclass_property_is_an_attribute_of_its_classes(tmp_path):
         old = members["DEFAULT_METHOD_WHITELIST"]
         assert (old.kind, old.canonical) == ("attribute", "u3.retry._RetryMeta.DEFAULT_METHOD_WHITELIST")
         assert old.deprecated.startswith(warned)
-        # A name the class defines keeps its own record, which its instances see too; the metaclass's methods and
-        # private names aren't the class's members.
+        # A name the class defines keeps its own record, which its instances see too. The metaclass's methods are the
+        # class's (DT-DATA-109); its private names aren't recorded.
         assert members["LIMIT"].canonical == "u3.retry.Retry.LIMIT"
         assert members["BACKOFF_MAX"].canonical == "u3.retry.Retry.BACKOFF_MAX"
-        assert "build" not in members and "_private" not in members
+        assert members["build"].params == [] and "_private" not in members
 
 
 RAISING = {
@@ -4458,7 +4458,7 @@ def test_a_base_griffe_cant_follow_is_read_by_hand(tmp_path):
             "cyc.Session.exec",
         ):
             assert path in names, (own, path)
-    assert snap.format == 32
+    assert snap.format == 33
     snap = build_snapshot("cyc", "1.0", ["cyc"], root, own_members=True)
     assert snap.classes["cyc.matrixlib.matrix"].mro == ["cyc.ndarray"]
     assert snap.classes["cyc.records.recarray"].mro == ["cyc.ndarray"]

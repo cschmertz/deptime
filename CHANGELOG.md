@@ -61,6 +61,8 @@ are data: they can grow in any release.)
 
 ## [Unreleased]
 
+## [1.3.2] - 2026-12-21
+
 The upgrade report stops calling every replacement proven. "The index proves `a` -> `b`" is now kept for the same thing
 under a new name; for anything else the report names what the library says to use and quotes it, since the new name can
 take other arguments, return something else or mean the opposite. No field is added or renamed.
@@ -994,7 +996,8 @@ A documentation release: the code is 0.1.13's, and every answer is the same.
 - The prebuilt index of 52 packages, downloaded on first run and refreshed daily; `deptime index pull|status|pack`;
   offline mode (`DEPTIME_OFFLINE=1`).
 
-[Unreleased]: https://github.com/cschmertz/deptime/compare/v1.3.1...HEAD
+[Unreleased]: https://github.com/cschmertz/deptime/compare/v1.3.2...HEAD
+[1.3.2]: https://github.com/cschmertz/deptime/compare/v1.3.1...v1.3.2
 [1.3.1]: https://github.com/cschmertz/deptime/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/cschmertz/deptime/compare/v1.2.2...v1.3.0
 [1.2.2]: https://github.com/cschmertz/deptime/compare/v1.2.1...v1.2.2

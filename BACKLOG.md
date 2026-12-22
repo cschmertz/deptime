@@ -16,9 +16,9 @@ which of a project's code a dependency update breaks. Everything done before 202
 
 ---
 
-## Current state: stable, v1.3.1
+## Current state: stable, v1.3.2
 
-- **Released:** 1.3.1 (2026-12-19) is on PyPI, the MCP Registry and GitHub: the six tools, the upgrade check (a
+- **Released:** 1.3.2 (2026-12-21) is on PyPI, the MCP Registry and GitHub: the six tools, the upgrade check (a
   command, a GitHub Action, an MCP tool and a Claude Code plugin command), and the 1.x promise in CHANGELOG.md's
   versioning section: the contract only grows.
 - **Index:** 60 packages and 7,368 releases on 2026-12-19 (`SNAPSHOT_FORMAT` 32, schema 2); `index.sqlite.xz` is

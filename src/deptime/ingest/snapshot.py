@@ -3575,6 +3575,9 @@ def _is_test_name(part: str) -> bool:
     return part in {"tests", "conftest"} or part.startswith("test_")
 
 
+_MODULE_NAME_RE = re.compile(r"[\w-]+")  # `numpy._pyinstaller.hook-numpy` is one, by `import_module`
+
+
 def _is_test_module(path: str) -> bool:
     """Bundled test suites (`numpy.lib.tests.test_shape_base`) aren't API; `numpy.testing` and `django.test` are."""
     return any(_is_test_name(part) for part in path.split("."))
@@ -3670,7 +3673,10 @@ class _Walker:
         """A module that isn't API, and nothing below it is: one of a bundled test suite, or one that always raises on
         import (DT-DATA-34): mcp 2.x keeps `mcp/server/fastmcp.py` only to raise "FastMCP was renamed to MCPServer",
         dspy 3.4 keeps `dspy/core/types.py` to say where its 3.3 types went. A raise under `if` or `try` doesn't
-        count."""
+        count. So is a file whose name isn't a module's (DT-DATA-113): crewai ships a `{{folder_name}}` template, and a
+        name with spaces could be a sentence, which answers would then show as a path."""
+        if not _MODULE_NAME_RE.fullmatch(mod.name):
+            return True
         if _is_test_module(mod.path) and not _is_test_helper(mod, self.roots):
             return True
         return self._shapes(mod).raises

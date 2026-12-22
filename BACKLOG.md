@@ -137,6 +137,8 @@ In order. The first line of each phase is what it delivers.
 - [x] **DT-DATA-112**: the build notices what went unseen: a release read while its files were still uploading
   (scikit-learn 1.10.0), a coverage.toml rule that stops matching, one package losing its releases, and a hint whose
   quote left its page (checked weekly; six Starlette hints fixed). An event is stored once.
+- [x] **DT-DATA-113**: a file whose name can't be a module's (`{{folder_name}}.py`, a sentence) is left out, so no
+  answer shows one as a path.
 
 **Keywords that go into a catch-all, found by #89 (2026-12-12)**
 - [x] **DT-QA-30**: how often real code passes a keyword a function takes only through `**kwargs` (which DepTime

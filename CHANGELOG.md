@@ -72,6 +72,12 @@ are data: they can grow in any release.)
   its metaclass (django's `Model.add_to_class`), and Pillow 9's `ImageFont.LAYOUT_BASIC` with its replacement
   (DT-DATA-111).
 - A module the index build couldn't parse reads "can't tell", not removed (DT-DATA-110).
+- The index build notices when a package loses names or releases, when it read a release that was still uploading, and
+  when a hand-written rule or quote stops matching (DT-DATA-112).
+
+### Security
+- A file in a covered package whose name isn't a module name, such as a sentence written for a model to read, no longer
+  becomes a path in answers (DT-DATA-113, with the next index build).
 
 ## [1.5.1] - 2026-12-22
 

@@ -159,7 +159,9 @@ def _served_app(monkeypatch, settings, host: str | None):
     import uvicorn
 
     started = {}
-    monkeypatch.setattr(uvicorn, "run", lambda app, host, port: started.update(app=app, host=host, port=port))
+    monkeypatch.setattr(
+        uvicorn, "run", lambda app, host, port, **_: started.update(app=app, host=host, port=port)
+    )
     cli.cmd_serve(SimpleNamespace(host=host, port=None), settings)
     return started["app"], started["host"]
 

@@ -173,6 +173,8 @@ CLASS_DUNDERS = _OBJECT_DUNDERS | {
     "__base__",
     "__subclasses__",
 }
+# And `mro`, the one public name `type` gives every class (DT-CORE-112).
+CLASS_NAMES = CLASS_DUNDERS | {"mro"}
 # A parent's changes that take its members with it, for diff_versions' used paths (DT-CORE-33).
 PARENT_KINDS = ("removed", "moved", "kind_changed", "added")
 NO_INDEX_NOTE = (
@@ -1381,13 +1383,14 @@ class DepTime:
     def _dunder(self, name: str, full: str, prefix: str, kind: str, rest: str) -> SymbolCheck | None:
         """A dunder name under a module or class that the index doesn't record (DT-CORE-38): one every module or class
         has (`mcp.__name__`) is present; another (`polars.__version__` where it isn't bound by name, pydantic's
-        generated `__pydantic_serializer__`), or a path through one, is `unknown`. None for any other name, and for a
-        dunder the index has at that path in another release, which really went (werkzeug 3.1's `__version__`)."""
+        generated `__pydantic_serializer__`), or a path through one, is `unknown`. None for any other name but a
+        class's `mro`, and for a dunder the index has at that path in another release, which really went (werkzeug
+        3.1's `__version__`)."""
         assert self.store is not None
         first, _, deeper = rest.partition(".")
-        if not _is_dunder(first):
+        standard = first in (MODULE_DUNDERS if kind == "module" else CLASS_NAMES)
+        if not standard and not _is_dunder(first):
             return None
-        standard = first in (MODULE_DUNDERS if kind == "module" else CLASS_DUNDERS)
         if not standard and self.store.spans(name, f"{prefix}.{first}"):
             return None
         if standard and not deeper:

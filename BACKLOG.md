@@ -156,6 +156,7 @@ In order. The first line of each phase is what it delivers.
   says "required from" and not "gone in" for an argument, and never "No breaks found" when nothing was read.
 - [ ] **DT-CORE-111** (held until a wrong or missed answer is reported): objects kept on `self.x`, and one positional
   argument too many on an instance (`df.sort_index(0)`).
+- [x] **DT-CORE-112**: `SomeClass.mro` is present in every library, as `__mro__` was: every Python class has it.
 - [x] **DT-OSS-29**: input nested past what a parser follows is a file not read, not a crash; `--output` replaces only
   DepTime's own reports; `serve` believes no forwarded address by default and logs none; a release is tested and built
   apart from the token that publishes it, with a pinned build backend; docs/08 says what is really logged.

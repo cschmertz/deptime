@@ -85,7 +85,8 @@ are data: they can grow in any release.)
   class it stands for (pypdf's `PageObject.extractText`, gone in 4.0, read "can't tell"); `diff_versions` says which
   release it read when it doesn't have `to_version`, and refuses a date that doesn't exist; `sklearn` or `PIL` passed
   as the package names the distribution to ask for; `conda list` output is read; an error cut off by the length limit
-  says so; a package a whole `pip freeze` doesn't list isn't blamed; `_pytest` paths are found.
+  says so; a package a whole `pip freeze` doesn't list isn't blamed; `_pytest` paths are found; and `mro`, which every
+  class has, no longer reads as missing (DT-CORE-112).
 - **The upgrade check tells apart names in different functions** (DT-CORE-109). A list called `out` in one function is no
   longer taken for the DataFrame another function calls that. It also reads type hints (`def f(df: pd.DataFrame)`),
   annotated assignments and `:=`, and files git tracks in folders called `env`, `build` or `dist`. A

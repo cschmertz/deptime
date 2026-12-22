@@ -11,8 +11,9 @@ from deptime.index.store import IndexStore
 from deptime.ingest.curated import CuratedHint
 from deptime.ingest.replacements import inverts
 from deptime.ingest.snapshot import ApiSnapshot, ClassRecord, SymbolRecord
-from deptime.models import SymbolCheck, SymbolQuery
+from deptime.models import DependencyChange, SymbolCheck, SymbolQuery
 from deptime.query import DepTime, _accepts_kwarg, _missing_args, _stdlib_member, parse_installed
+from deptime.upgrade import check_upgrade
 from tests.conftest import HTTPX, RELEASED_AT, SNAPSHOTS
 from tests.test_tracebacks import HTTPX_TB
 
@@ -719,6 +720,34 @@ def test_check_symbols_reads_dunder_names_the_index_doesnt_record():
     assert gone.status == "missing" and gone.hint.startswith("seen in 1.0..1.0")
     # Not a dunder: as before.
     assert ask("dun.Model.gone").status == "missing" and ask("dun._private").status == "missing"
+
+
+def test_every_class_has_mro():
+    # DT-CORE-112: `mro` is `type`'s one public name. pydantic 2.10.0 to 2.10.4 defined its own on BaseModel, so
+    # `BaseModel.mro` read "gone" in 2.10.5, and `httpx.Client.mro` "never seen".
+    spec = PackageSpec(name="dun", import_names=("dun",), tier="B")
+
+    def snap(version: str, own: bool) -> ApiSnapshot:
+        symbols = {
+            "dun": SymbolRecord("dun", "module", "dun"),
+            "dun.Model": SymbolRecord("dun.Model", "class", "dun.Model"),
+            "dun.f": SymbolRecord("dun.f", "function", "dun.f", []),
+        }
+        if own:
+            symbols["dun.Model.mro"] = SymbolRecord("dun.Model.mro", "function", "dun.Model.mro", [])
+        return ApiSnapshot("dun", version, ["dun"], symbols)
+
+    store = IndexStore.memory()
+    store.rebuild_package(spec, [snap("1.0", True), snap("2.0", False)])
+    dt = DepTime(store, Coverage(POLICY, (spec,)))
+    ask = lambda path: dt.check_symbols("dun", "2.0", [SymbolQuery(path=path)]).results[0]  # noqa: E731
+    assert (ask("dun.Model.mro").status, ask("dun.Model.mro").hint) == ("present", "every class has `mro`")
+    # A module or a function has none.
+    assert ask("dun.mro").status == "missing" and ask("dun.f.mro").status != "present"
+    code = {"app.py": "from dun import Model\n\nfor c in Model.mro():\n    print(c)\n"}
+    change = DependencyChange(package="dun", from_version="1.0", to_version="2.0")
+    checked = check_upgrade(dt, "x", code, [change]).checked[0]
+    assert checked.uses and not checked.breaks and not checked.notices
 
 
 def test_a_typing_extensions_base_is_read_as_typing():

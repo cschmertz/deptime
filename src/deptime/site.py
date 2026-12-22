@@ -289,9 +289,12 @@ def _replacements(dt: DepTime, package: str, event: HistoryEvent, ordinal: int) 
 
 def _artefact(path: str) -> bool:
     """A path no one writes: a module seen through itself (`pydantic.v1.v1.BaseModel`, a re-export loop) or a
-    builtin warning a module happens to import (`pydantic.config.DeprecationWarning`). A rename map lists neither.
-    Only warnings: methods named `list` or `__init__`, and a library's own `ConnectionError`, are real API."""
+    builtin warning a module happens to import (`pydantic.config.DeprecationWarning`). Or a class's `mro`, which is
+    still there when the library's own one goes (DT-CORE-112). A rename map lists none of them. Only warnings: methods
+    named `list` or `__init__`, and a library's own `ConnectionError`, are real API."""
     parts = path.split(".")
+    if parts[-1] == "mro" and parts[-2][:1].isupper():
+        return True
     builtin = getattr(builtins, parts[-1], None)
     warning = isinstance(builtin, type) and issubclass(builtin, Warning)
     return warning or any(a == b for a, b in pairwise(parts))

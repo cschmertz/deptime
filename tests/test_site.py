@@ -71,7 +71,9 @@ def test_paths_no_one_writes_are_left_off_the_maps():
 
     assert _artefact("pydantic.v1.v1.BaseModel")  # a module seen through itself
     assert _artefact("pydantic.config.DeprecationWarning")  # a builtin the module imports
+    assert _artefact("pydantic.BaseModel.mro")  # every class still has it (DT-CORE-112)
     assert not _artefact("pydantic.v1.BaseModel")
+    assert not _artefact("dun.mro")
     assert not _artefact("httpx.Client.__init__")
     assert not _artefact("langchain_core.tools.BaseTool.list")
     assert not _artefact("requests.ConnectionError")

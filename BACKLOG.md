@@ -139,6 +139,9 @@ In order. The first line of each phase is what it delivers.
   quote left its page (checked weekly; six Starlette hints fixed). An event is stored once.
 - [x] **DT-DATA-113**: a file whose name can't be a module's (`{{folder_name}}.py`, a sentence) is left out, so no
   answer shows one as a path.
+- [ ] **DT-DATA-114** (one release after the format-33 index is out): remove the `[[package.unseen]]` entries without `install`.
+  On that index each listed name has the same status without them, and a made-up `qdrant_client.grpc` name reads
+  `missing` again from 1.16.1; but a client can keep its old index for a day after it upgrades.
 
 **Advice that holds at the release asked about (2026-12-22)**
 - [x] **DT-CORE-105**: a replacement the release no longer has either isn't offered as one: a live one comes first, even

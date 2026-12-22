@@ -140,6 +140,13 @@ In order. The first line of each phase is what it delivers.
 - [x] **DT-DATA-113**: a file whose name can't be a module's (`{{folder_name}}.py`, a sentence) is left out, so no
   answer shows one as a path.
 
+**Advice that holds at the release asked about (2026-12-22)**
+- [x] **DT-CORE-105**: a replacement the release no longer has either isn't offered as one: a live one comes first, even
+  a less sure one, and the answer, the report and the rename maps say when there is none.
+- [x] **DT-CORE-106**: with no version given, or one older than the index, a name or argument a later release added is
+  reported as added there (at `low`), not as "exists; likely another cause".
+- [x] **DT-CORE-107**: a name that came back says so, and the upgrade is offered next to the pin (gradio's `Sketchpad`).
+
 **Keywords that go into a catch-all, found by #89 (2026-12-12)**
 - [x] **DT-QA-30**: how often real code passes a keyword a function takes only through `**kwargs` (which DepTime
   counts as accepted), what that hides, and what a "can't tell" answer or a "warning gone" rule would change;

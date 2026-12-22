@@ -259,9 +259,20 @@ def _newest(dt: DepTime, package: str, prefix: str | None) -> str | None:
         return versions[-1] if versions else None
 
 
-def _replacements(dt: DepTime, package: str, event: HistoryEvent) -> list[Replacement]:
-    """The replacements the index states at confidence 0.75 or more, as `explanation` would, best first. A
-    parameter's come from `symbol_history` as `func(param) -> new`."""
+def _lacks(dt: DepTime, package: str, target: str, ordinal: int) -> bool:
+    """Whether the map's new release (another package's newest) doesn't have `target`, though it once did
+    (DT-CORE-105): LangChain's first rows said to use names that 1.0 took out too."""
+    assert dt.store is not None
+    owner = next((s.name for s in dt.coverage.packages_for_module(target)), package)
+    if owner != package:
+        newest = dt.store.newest_release(owner)
+        return newest is not None and dt._gone(owner, target, newest["ordinal"])
+    return dt._gone(package, target, ordinal)
+
+
+def _replacements(dt: DepTime, package: str, event: HistoryEvent, ordinal: int) -> list[Replacement]:
+    """The replacements the index states at confidence 0.75 or more, as `explanation` would, best first, without the
+    ones release `ordinal` lacks. A parameter's come from `symbol_history` as `func(param) -> new`."""
     history = dt.symbol_history(package, event.path)
     param = event.detail.get("param") if event.kind in {"param_removed", "param_deprecated"} else None
     found = []
@@ -269,7 +280,8 @@ def _replacements(dt: DepTime, package: str, event: HistoryEvent) -> list[Replac
         if r.confidence < EXPLAIN_MIN_CONFIDENCE:
             continue
         if param is None and " -> " not in r.target:
-            found.append(r)
+            if not _lacks(dt, package, r.target, ordinal):
+                found.append(r)
         elif param is not None and r.target.startswith(f"{event.path}({param}) -> "):
             found.append(r.model_copy(update={"target": r.target.split(" -> ", 1)[1]}))
     return found
@@ -345,7 +357,7 @@ def _rows(dt: DepTime, rng: Range) -> tuple[str, list[str], list[str]]:
         name = _name(e)
         if name in back and e.kind in {"removed", "moved", "param_removed"}:
             continue
-        found = _replacements(dt, rng.package, e)
+        found = _replacements(dt, rng.package, e, hi["ordinal"])
         if found:
             use = " or ".join(_code(r.target) for r in found)
             replaced.append(

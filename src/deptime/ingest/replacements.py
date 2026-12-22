@@ -229,6 +229,19 @@ def inverts(text: str | None) -> bool:
     return bool(text and _INVERTED_RE.search(text))
 
 
+_GONE_TOO_RE = re.compile(r"\S+ \S+ doesn't have it either: ")
+
+
+def say_gone(evidence: str | None, name: str, version: str) -> str:
+    """A replacement's evidence, for a release that no longer has the replacement (DT-CORE-105)."""
+    return f"{name} {version} doesn't have it either: {evidence or ''}"
+
+
+def gone_too(evidence: str | None) -> bool:
+    """Whether `say_gone` wrote it: the replacement isn't one the reader can use."""
+    return bool(evidence and _GONE_TOO_RE.match(evidence))
+
+
 def _clean(target: str) -> str:
     return target.removesuffix("()").strip(".`'\" ").replace(":", ".", 1)
 

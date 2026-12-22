@@ -22,7 +22,7 @@ from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
 
 from deptime import programs, snippet
-from deptime.ingest.replacements import inverts
+from deptime.ingest.replacements import gone_too, inverts
 from deptime.models import (
     CheckSymbolsResult,
     DependencyChange,
@@ -711,7 +711,11 @@ def _break_line(b: UpgradeBreak, at: str, quote: bool = True) -> str:
             parts.append(f"Use {_code(f.fix.new)} instead ({f.fix.source}){said}.")
         elif f.replacements:
             r = f.replacements[0]
-            parts.append(f"Try {_code(r.target)} ({r.source}, confidence {r.confidence:.2f}).")
+            parts.append(
+                f"{_code(r.target)} replaced it, but is gone too."
+                if gone_too(r.evidence)
+                else f"Try {_code(r.target)} ({r.source}, confidence {r.confidence:.2f})."
+            )
             if inverts(r.evidence):
                 parts.append("It means the opposite, so change the value too.")
     elif b.kind == "missing" and "; try " in b.explanation:
@@ -748,7 +752,7 @@ def _member_fix(b: UpgradeBreak) -> tuple[str, str] | None:
         return None
     if f.fix is not None:
         return f.fix.new, "proven" if f.fix.same_object else "replaced"
-    if f.replacements:
+    if f.replacements and not gone_too(f.replacements[0].evidence):
         return f.replacements[0].target, "try"
     return None
 
@@ -788,7 +792,7 @@ def _handoff(result: UpgradeCheckResult) -> list[str]:
             if f is not None and f.fix is not None:
                 verb = _VERBS["proven" if f.fix.same_object else "replaced"]
                 step += f"; {verb} {_plain(f.fix.old)} -> {_plain(f.fix.new)}"
-            elif f is not None and f.replacements:
+            elif f is not None and f.replacements and not gone_too(f.replacements[0].evidence):
                 step += f"; try {_plain(f.replacements[0].target)}"
                 if inverts(f.replacements[0].evidence):
                     step += " (it means the opposite, so change the value too)"

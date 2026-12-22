@@ -74,6 +74,13 @@ are data: they can grow in any release.)
 - A module the index build couldn't parse reads "can't tell", not removed (DT-DATA-110).
 - The index build notices when a package loses names or releases, when it read a release that was still uploading, and
   when a hand-written rule or quote stops matching (DT-DATA-112).
+- **"Use X instead" names something the installed release has** (DT-CORE-105). langchain 1.x's `ConversationalAgent` was
+  told to use `create_react_agent`, which 1.0 removed too. A replacement that is there comes first, and when none is, the
+  answer says so. The upgrade report and the rename maps follow the same rule.
+- **A name that is newer than your version is reported as added later** (DT-CORE-106), also when the version is older than
+  the index or wasn't given: pydantic 1.9's missing `field_validator` read "likely another cause".
+- A name that was gone for a few releases and came back says so, and suggests the upgrade (DT-CORE-107): gradio 4.1's
+  missing `Sketchpad` is back in 4.5.
 
 ### Security
 - A file in a covered package whose name isn't a module name, such as a sentence written for a model to read, no longer

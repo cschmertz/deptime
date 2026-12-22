@@ -39,11 +39,13 @@ from deptime.ingest.replacements import (
     INVERTED_CONFIDENCE,
     clean_evidence,
     expand_alias,
+    gone_too,
     init_deprecates_class,
     inverts,
     mine,
     moved_to_package,
     same_class,
+    say_gone,
 )
 from deptime.ingest.snapshot import UNION, _is_test_name
 from deptime.models import (
@@ -85,6 +87,7 @@ UNKNOWN_ERROR_NOTE = (
 # Replacement hints below this stay in the structured `replacements` list (with their confidence) but are never
 # stated as advice in prose: agents read `explanation` as fact. Matches spike S2's precision threshold.
 EXPLAIN_MIN_CONFIDENCE = 0.75
+GONE_CONFIDENCE = 0.5  # at most, for a replacement the release asked about doesn't have either (DT-CORE-105)
 PACKAGE_MOVE_CONFIDENCE = 0.85  # "moved to the `X` package", once X is found to have the name
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 FREEZE_RE = re.compile(r"^\s*([A-Za-z0-9][\w.-]*)\s*(?:\[[^\]]*\])?\s*==\s*([^\s;#]+)")
@@ -537,6 +540,13 @@ def _before_index(rels: list[sqlite3.Row]) -> str:
     return f" If it was removed before {rels[0]['version']}, the earliest release DepTime indexes, it won't show here."
 
 
+def _older_or_unknown(name: str, installed: str | None, rels: list[sqlite3.Row]) -> str:
+    """Why an answer about when a name came can't say the installed version predates it (DT-CORE-106)."""
+    if installed is None:
+        return f" Which {name} is installed wasn't given: if it is older, that is the cause."
+    return f" Your {installed} is older than {rels[0]['version']}, the earliest release DepTime indexes."
+
+
 def _error_hint_paths(spec: PackageSpec, path: str, target: str) -> list[str]:
     """Where a target named in error text may live, most literal first: `.items` -> a member of the missing name's
     class; `np.nan` -> `numpy.nan`; as written; next to the missing name; at the package's top level."""
@@ -810,7 +820,37 @@ class DepTime:
         """`replacements` with a target of the package that release `ordinal` no longer has followed to that
         target's own hint, when the index has one the release has (DT-CORE-40): pydantic-ai's `MCPServerHTTP` says to
         use `MCPServerSSE`, which 1.97 deprecates for `MCPToolset` and 2.0 removes, so on 2.x the advice is
-        `MCPToolset`. The followed target comes first, then the one it stands for."""
+        `MCPToolset`. The followed target comes first, then the one it stands for.
+
+        A target the release doesn't have is no advice there (DT-CORE-105: langchain 1.x's `ConversationalAgent` said to
+        use `create_react_agent`, gone in 1.0 too): it comes after every other one, at 0.5 at most, and its evidence
+        says so (`gone_too`). One the index was unsure of anyway is left out."""
+        found = self._follow(name, replacements, ordinal, depth)
+        version = self._version(name, ordinal)
+        gone = [r for r in found if self._gone(name, r.target, ordinal)]
+        return [r for r in found if r not in gone] + [
+            r.model_copy(
+                update={
+                    "confidence": min(r.confidence, GONE_CONFIDENCE),
+                    "evidence": say_gone(r.evidence, name, version),
+                }
+            )
+            for r in gone
+            if r.confidence >= EXPLAIN_MIN_CONFIDENCE
+        ]
+
+    def _gone(self, name: str, target: str, ordinal: int) -> bool:
+        """Whether release `ordinal` lacks `target`, a name other releases of the package have."""
+        assert self.store is not None
+        if self.store.span_at(name, target, ordinal) or self.store.internal_span_at(name, target, ordinal):
+            return False
+        if not self.store.spans(name, target):
+            return False
+        return self._unread(name, self._spec(name), self._release_at(name, ordinal), target) is None
+
+    def _follow(
+        self, name: str, replacements: list[Replacement], ordinal: int, depth: int
+    ) -> list[Replacement]:
         assert self.store is not None
         out: list[Replacement] = []
         for r in replacements:
@@ -831,7 +871,7 @@ class DepTime:
                 ]
                 out.extend(
                     f
-                    for f in self._followed(name, later, ordinal, depth - 1)
+                    for f in self._follow(name, later, ordinal, depth - 1)
                     if self.store.span_at(name, f.target, ordinal) is not None
                 )
             out.append(r)
@@ -1679,21 +1719,28 @@ class DepTime:
                     key=lambda s: s["first_ordinal"],
                 )
                 if spans:
-                    seen = f"seen in {self._version(name, spans[0]['first_ordinal'])}..{self._version(name, max(s['last_ordinal'] for s in spans))}"
+                    before = [s["last_ordinal"] for s in spans if s["last_ordinal"] < row["ordinal"]]
+                    after = [s["first_ordinal"] for s in spans if s["first_ordinal"] > row["ordinal"]]
+                    last = max(before) if before and after else max(s["last_ordinal"] for s in spans)
+                    seen = f"seen in {self._version(name, spans[0]['first_ordinal'])}..{self._version(name, last)}"
+                    if before and after:  # it came back (DT-CORE-107)
+                        seen += f", and again from {self._version(name, min(after))}"
                 elif runs := self._unlisted_runs(name, spec, full):
                     has = f"{self._version(name, runs[0]['first_ordinal'])}..{self._version(name, runs[-1]['last_ordinal'])}"
                     why = self._why_unlisted(name, spec, full, runs[-1]["last_ordinal"])
                     seen = f"in {has} only, where the index can't see it: {why}"
                 else:
                     seen = "never seen in any indexed release"
-                repl = [
-                    r
-                    for r in self._followed(
-                        name, [self._replacement(r) for r in self._hints(name, full)], row["ordinal"]
-                    )
-                    if r.confidence >= EXPLAIN_MIN_CONFIDENCE
-                ]
-                hint = seen + (f"; try {repl[0].target}" if repl else "")
+                repl = self._followed(
+                    name, [self._replacement(r) for r in self._hints(name, full)], row["ordinal"]
+                )
+                lost = [r for r in repl if gone_too(r.evidence)]
+                if repl and repl[0] not in lost and (lost or repl[0].confidence >= EXPLAIN_MIN_CONFIDENCE):
+                    hint = f"{seen}; try {repl[0].target}"
+                elif lost:
+                    hint = f"{seen}; {lost[0].target} replaced it, but is gone from {row['version']} too"
+                else:
+                    hint = seen
                 internal = bool(spans) and _is_internal(max(spans, key=lambda s: s["last_ordinal"]))
                 results.append(SymbolCheck(path=full, status="missing", hint=hint, internal=internal))
                 continue
@@ -4151,7 +4198,11 @@ class DepTime:
                 first_version_without=first_without,
                 deprecated_in=dep_version,
                 deprecation_message=dep_message,
-                replacements=_merge(self._error_hints(spec, path, [ordinal, last_ord + 1], message), indexed),
+                replacements=self._followed(
+                    name,
+                    _merge(self._error_hints(spec, path, [ordinal, last_ord + 1], message), indexed),
+                    ordinal,
+                ),
                 pin_to_restore=f"{name}<={last_with}",
                 # A package can keep the old module importable in ways the index doesn't read (`importlib` tricks,
                 # a `sys.modules` alias made in a function), so the boundary isn't certain.
@@ -4174,6 +4225,7 @@ class DepTime:
             if window:
                 lo, hi, text = window
                 live = self._error_hints(spec, path, [ordinal, ordinal + 1], message)
+                after = min(ordinal + 1, rels[-1]["ordinal"])
                 return Finding(
                     **base,
                     issue="module_removed" if module or spans[-1]["kind"] == "module" else "symbol_removed",
@@ -4181,11 +4233,28 @@ class DepTime:
                     first_version_without=hi,
                     deprecated_in=dep_version,
                     deprecation_message=dep_message,
-                    replacements=_merge(live, indexed),
+                    replacements=self._followed(name, _merge(live, indexed), after),
                     pin_to_restore=f"{name}<={lo}",
                     confidence="medium",
                     explanation=f"{not_public}{path} disappears {text}."
                     + (OTHER_CAUSE if hi is None else ""),
+                    internal=internal,
+                )
+            first_ord = min(s["first_ordinal"] for s in spans)
+            if resolved is None and first_ord > 0:
+                # The version is older than the index, or wasn't given (DT-CORE-106): pydantic 1.9.2 has no
+                # `field_validator`, and "exists in 2.14.4" says nothing of that.
+                without, first_with = self._version(name, first_ord - 1), self._version(name, first_ord)
+                return Finding(
+                    **base,
+                    issue="symbol_not_yet_added",
+                    last_version_without=without,
+                    first_version_with=first_with,
+                    pin_to_restore=f"{name}>={first_with}",
+                    confidence="low",
+                    explanation=f"{not_public}{path} was added in {name} {first_with}; {without} doesn't have it."
+                    + _older_or_unknown(name, installed, rels)
+                    + f" Upgrade to {name}>={first_with}, or use the older API.",
                     internal=internal,
                 )
             return Finding(
@@ -4209,7 +4278,15 @@ class DepTime:
                 ordinal,
             )
             strong = [r for r in replacements if r.confidence >= EXPLAIN_MIN_CONFIDENCE]
+            lost = [r for r in replacements if gone_too(r.evidence)]
             hint = f" Use {strong[0].target} instead." if strong else ""
+            if lost and not strong:
+                hint = f" {lost[0].target} replaced it, but {name} {self._version(name, ordinal)} doesn't have that either"
+                hint += (
+                    f"; {replacements[0].target} may be what to use there."
+                    if len(lost) < len(replacements)
+                    else "."
+                )
             internal = _is_internal(last)
             if unread is not None and unread.companion is None:
                 return Finding(
@@ -4225,6 +4302,14 @@ class DepTime:
                     internal=internal,
                 )
             explanation = f"{path} exists up to {name} {last_with} and is absent from {first_without} onward."
+            later = [s["first_ordinal"] for s in spans if s["first_ordinal"] > ordinal]
+            if later and unread is None:  # it came back (DT-CORE-107): gradio 4.5 has 3.x's `Sketchpad` again
+                again, until = self._version(name, min(later)), self._version(name, min(later) - 1)
+                explanation = (
+                    f"{path} exists up to {name} {last_with}, is absent from {first_without}"
+                    + (f" to {until}" if until != first_without else "")
+                    + f", and is back in {again}. Upgrade to {name}>={again}, or pin {name}<={last_with}."
+                )
             if internal:
                 explanation = (
                     self._not_public(name, path, spans, last)
@@ -4494,6 +4579,22 @@ class DepTime:
                 return span is not None and span["params"] is not None and not _accepts(span, param)
 
             window = self._window(name, resolved, exact, installed, rejects)
+            first_ord = min((s["first_ordinal"] for s in had), default=0)
+            if (
+                window is None and resolved is None and first_ord > 0 and rejects(first_ord - 1)
+            ):  # DT-CORE-106
+                without, first_with = self._version(name, first_ord - 1), self._version(name, first_ord)
+                return Finding(
+                    **base,
+                    issue="param_not_yet_added",
+                    last_version_without=without,
+                    first_version_with=first_with,
+                    pin_to_restore=f"{name}>={first_with}",
+                    confidence="low",
+                    explanation=f"{path} accepts `{param}` from {name} {first_with}; {without} doesn't."
+                    + _older_or_unknown(name, installed, rels)
+                    + f" Upgrade to {name}>={first_with}, or don't pass it.",
+                )
             if window is None:
                 return None  # kwarg is valid at this version; not a version-change explanation
             lo, hi, text = window

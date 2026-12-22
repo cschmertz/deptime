@@ -4,7 +4,7 @@
 # function ever took it. A target may be another covered package's name (DT-DATA-07).
 #
 # A hint ships only if it passes three checks (ADR 0006); one that fails is fixed from the page's text or dropped:
-# - the quote is on the page: `uv run pytest -m network tests/test_curated.py`. In a quote, " … " leaves text out
+# - the quote is on the page: `uv run pytest -m network tests/test_curated.py` (weekly: quotes.yml). In a quote, " … " leaves text out
 #   (each excerpt must appear, in order) and " | " separates a table row's cells; a Python file's adjacent string
 #   literals count as the one message they build;
 # - the quote names both the old name and its replacement: `uv run pytest tests/test_curated.py`;
@@ -3458,42 +3458,42 @@ package = "starlette"
 path = "starlette.applications.Starlette.__init__(on_startup)"
 target = "lifespan"
 quote = "Remove on_startup and on_shutdown parameters from Starlette and Router. Use the lifespan parameter instead"
-url = "https://starlette.dev/release-notes/#100rc1-february-23-2026"
+url = "https://github.com/Kludex/starlette/blob/1.0.0/docs/release-notes.md#100rc1-february-23-2026"
 
 [[hint]]
 package = "starlette"
 path = "starlette.applications.Starlette.__init__(on_shutdown)"
 target = "lifespan"
 quote = "Remove on_startup and on_shutdown parameters from Starlette and Router. Use the lifespan parameter instead"
-url = "https://starlette.dev/release-notes/#100rc1-february-23-2026"
+url = "https://github.com/Kludex/starlette/blob/1.0.0/docs/release-notes.md#100rc1-february-23-2026"
 
 [[hint]]
 package = "starlette"
 path = "starlette.applications.Starlette.route"
 target = "starlette.routing.Route"
 quote = "Remove @app.route() decorator from Starlette and Router. Use Route in the routes parameter instead"
-url = "https://starlette.dev/release-notes/#100rc1-february-23-2026"
+url = "https://github.com/Kludex/starlette/blob/1.0.0/docs/release-notes.md#100rc1-february-23-2026"
 
 [[hint]]
 package = "starlette"
 path = "starlette.applications.Starlette.websocket_route"
 target = "starlette.routing.WebSocketRoute"
 quote = "Remove @app.websocket_route() decorator from Starlette and Router. Use WebSocketRoute in the routes parameter instead"
-url = "https://starlette.dev/release-notes/#100rc1-february-23-2026"
+url = "https://github.com/Kludex/starlette/blob/1.0.0/docs/release-notes.md#100rc1-february-23-2026"
 
 [[hint]]
 package = "starlette"
 path = "starlette.status.WS_1004_NO_STATUS_RCVD"
 target = "starlette.status.WS_1005_NO_STATUS_RCVD"
 quote = "Deprecate WS_1004_NO_STATUS_RCVD and WS_1005_ABNORMAL_CLOSURE in favor of WS_1005_NO_STATUS_RCVD and WS_1006_ABNORMAL_CLOSURE, as the previous constants didn't match the WebSockets specs"
-url = "https://starlette.dev/release-notes/#0191-april-22-2022"
+url = "https://github.com/Kludex/starlette/blob/1.0.0/docs/release-notes.md#0191-april-22-2022"
 
 [[hint]]
 package = "starlette"
 path = "starlette.status.WS_1005_ABNORMAL_CLOSURE"
 target = "starlette.status.WS_1006_ABNORMAL_CLOSURE"
 quote = "Deprecate WS_1004_NO_STATUS_RCVD and WS_1005_ABNORMAL_CLOSURE in favor of WS_1005_NO_STATUS_RCVD and WS_1006_ABNORMAL_CLOSURE, as the previous constants didn't match the WebSockets specs"
-url = "https://starlette.dev/release-notes/#0191-april-22-2022"
+url = "https://github.com/Kludex/starlette/blob/1.0.0/docs/release-notes.md#0191-april-22-2022"
 
 
 # chromadb-0.4-1.0

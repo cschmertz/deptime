@@ -216,6 +216,8 @@ class ApiSnapshot:
     # package is imported (`set-by:<module>`), or under a condition checked at import (`optional`). A module whose
     # file the Python that built the snapshot can't parse (`unparsed`).
     unseen: dict[str, str] = field(default_factory=dict)
+    # Which of `served` and `dropped_kwargs`, counted through both, this release's files match (DT-DATA-112).
+    rules_held: list[int] = field(default_factory=list)
 
     def save(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -5655,6 +5657,7 @@ def build_snapshot(
             del snap.bound[path]
         drop_params(snap, no_params)
         apply_dropped_kwargs(snap, dropped_kwargs, search_path)
+        snap.rules_held = rules_held([*served, *dropped_kwargs], search_path)
         mark_indirect(snap, made)
     finally:
         _READINGS = None
@@ -5832,6 +5835,18 @@ def drop_params(snap: ApiSnapshot, modules: Sequence[str]) -> None:
     for cls in snap.classes.values():
         cleared(cls.members)
         cleared(cls.internal)
+
+
+def rules_held(rules: Sequence[ServedRule | DroppedKwargsRule], root: Path) -> list[int]:
+    """The positions in `rules` of the coverage.toml rules the release's files match."""
+    held = []
+    for n, rule in enumerate(rules):
+        text = _source_text(root / rule.file)
+        kwargs = getattr(rule, "kwargs", None)  # a DroppedKwargsRule's pattern is for each keyword
+        whens = [rule.when.replace("{kwarg}", re.escape(k)) for k in kwargs] if kwargs else [rule.when]
+        if text and any(re.search(when, text) for when in whens):
+            held.append(n)
+    return held
 
 
 def apply_dropped_kwargs(snap: ApiSnapshot, rules: Sequence[DroppedKwargsRule], root: Path) -> None:

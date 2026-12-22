@@ -50,6 +50,8 @@ class IngestReport:
     unchanged: bool = False
     # Upload time of each selected release (ISO 8601), for the freshness check (DT-DATA-04).
     uploaded: dict[str, str | None] = field(default_factory=dict)
+    # coverage.toml rules that read the source of older releases but not of the newest, or of none (DT-DATA-112).
+    stale_rules: list[str] = field(default_factory=list)
 
 
 COVERAGE_BAR = 0.9  # DT-DATA-01: share of each package's selected releases the index must hold
@@ -162,6 +164,8 @@ def coverage_summary(reports: list[IngestReport], max_listed: int = 5, now: date
         if len(failed) > max_listed:
             listed.append(f"and {len(failed) - max_listed} more")
         rows.append(f"| {r.package} | {cell} | {'<br>'.join(listed)} |")
+    if stale := [f"- {r.package}: {_cell(line)}" for r in reports for line in r.stale_rules]:
+        lines += ["", "Rules in coverage.toml to look at:", "", *stale]
     if rows:
         lines += ["", "| Package | Indexed | Not indexed in this run |", "|---|---|---|", *rows]
         if any(why == _CACHED_ONLY_MISS for r in reports for why in r.failed.values()):
@@ -263,6 +267,21 @@ def assembly_fingerprint(
     ]
     payload = {"code": assembly_code_digest(), "spec": spec_inputs, "releases": releases}
     return hashlib.sha256(json.dumps(payload).encode()).hexdigest()
+
+
+def _stale_rules(spec: PackageSpec, held: dict[str, list[int]]) -> list[str]:
+    """`spec`'s coverage.toml rules that stopped matching at the newest release read, or match none (DT-DATA-112).
+    `held`: each release read, in version order, with the rules it matches. A rule for old releases alone (Pillow 9's)
+    is reported only until the next release: what it reads may have been rewritten, and then its names read removed."""
+    out: list[str] = []
+    versions = list(held)
+    for n, rule in enumerate([*spec.served, *spec.dropped_kwargs]):
+        what = f"coverage.toml's rule for `{rule.file}` (when = {rule.when!r})"
+        if versions and not any(n in found for found in held.values()):
+            out.append(f"{what} matches no release")
+        elif len(versions) > 1 and n in held[versions[-2]] and n not in held[versions[-1]]:
+            out.append(f"{what} matches {versions[-2]} but not {versions[-1]}")
+    return out
 
 
 def _lazy_cached(cache_dir: Path, spec: PackageSpec, version: str) -> LazySnapshot:
@@ -514,6 +533,8 @@ def ingest_package(
         snapshots: list[LazySnapshot] = []
         released_at: dict[str, str | None] = {}
         source_files: dict[str, str] = {}
+        held: dict[str, list[int]] = {}  # each release read, with the coverage.toml rules it matches
+        outdated: list[str] = []  # releases whose snapshot is of another file than today's choice
         releases_of = cache(partial(pypi.fetch_releases, client=client))  # distributions wrappers pin
         for rel in selected:
             version = str(rel.version)
@@ -521,11 +542,37 @@ def ingest_package(
             file = pypi.pick_file(rel)
             # Loaded here only for its format and source file; the rebuild loads it again when it gets there.
             cached = _cached_snapshot(cache_dir, spec, version)
+            source = None
             if cached is not None:
-                source = cached.source_file or (file.filename if file else None)
+                source, held[version] = cached.source_file, cached.rules_held
                 del cached  # not held while the next release loads (DT-DATA-03)
+                # Read from another of the release's files than today's choice, as when it was caught while they were
+                # still being uploaded (DT-DATA-112): read again, and kept as it is when that fails.
+                other = (
+                    file is not None and source != file.filename and source in {f.filename for f in rel.files}
+                )
+                if other and not cached_only:
+                    try:
+                        snap = _build(spec, version, file, client, cache_dir, releases_of)
+                        if not snap.symbols:
+                            raise ValueError("no public symbols extracted")
+                        snap.save(snapshot_path(cache_dir, spec.name, version))
+                    except Exception as exc:
+                        log(
+                            f"[{spec.name}] {version}: kept from {source}: {one_line(f'{type(exc).__name__}: {exc}')}"
+                        )
+                    else:
+                        log(
+                            f"[{spec.name}] {version}: read again, from {snap.source_file} instead of {source}"
+                        )
+                        snapshots.append(_lazy_cached(cache_dir, spec, version))
+                        source_files[version], held[version] = snap.source_file, snap.rules_held
+                        report.built.append(version)
+                        continue
+                if other:
+                    outdated.append(version)
                 snapshots.append(_lazy_cached(cache_dir, spec, version))
-                if source:
+                if source := source or (file.filename if file else None):
                     source_files[version] = source
                 report.cached.append(version)
                 continue
@@ -546,13 +593,16 @@ def ingest_package(
                 continue
             snap.save(snapshot_path(cache_dir, spec.name, version))
             snapshots.append(_lazy_cached(cache_dir, spec, version))
-            source_files[version] = snap.source_file
+            source_files[version], held[version] = snap.source_file, snap.rules_held
             report.built.append(version)
             via = f" from {snap.source_file}" if snap.source_file != file.filename else ""
             log(
                 f"[{spec.name}] {version}: {len(snap.symbols)} public symbols{via} ({len(snap.errors)} warnings)"
             )
 
+        report.stale_rules = _stale_rules(spec, held)
+        for line in report.stale_rules:
+            log(f"[{spec.name}] {line}")
         if not assemble:
             return report
         if not snapshots:
@@ -574,9 +624,11 @@ def ingest_package(
         if carried:
             log(f"[{spec.name}] kept {len(carried)} already-indexed releases: {', '.join(report.carried)}")
         prev_released_at, prev_source_files = _previous_release_info(indexed, report.carried)
-        # Rows that take anything from the index itself, or only some releases, aren't fingerprinted: the
-        # next run rebuilds them.
-        fingerprint = None if versions or carried else assembly_fingerprint(spec, selected, cache_dir, done)
+        # Rows that take anything from the index itself, an outdated snapshot, or only some releases, aren't
+        # fingerprinted: the next run rebuilds them.
+        fingerprint = (
+            None if versions or carried or outdated else assembly_fingerprint(spec, selected, cache_dir, done)
+        )
         report.stats = store.rebuild_package(
             spec,
             snapshots + carried,

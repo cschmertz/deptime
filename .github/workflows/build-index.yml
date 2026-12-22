@@ -155,7 +155,9 @@ jobs:
       # drop out, which the guard below, counting packages and releases, may not catch.
       - name: Start from the published index
         if: github.event_name != 'workflow_dispatch' || !inputs.fresh
-        run: uv run deptime index pull --verify
+        run: |
+          uv run deptime index pull --verify
+          uv run python tools/shrink_guard.py counts > before.json
 
       - name: Assemble the index from the snapshots (never downloads or analyses a release)
         run: |
@@ -187,6 +189,11 @@ jobs:
           path: dist/
           retention-days: 3
           compression-level: 0 # already compressed
+
+      # Each package by itself (DT-DATA-112); the next step compares the totals. A dry run is checked too.
+      - name: Guard against one package losing its releases
+        if: github.event_name != 'workflow_dispatch' || !inputs.fresh
+        run: uv run python tools/shrink_guard.py check before.json
 
       - name: Guard against publishing a shrunken index
         if: github.event_name != 'workflow_dispatch' || inputs.publish != false

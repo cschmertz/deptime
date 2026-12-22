@@ -1394,3 +1394,21 @@ def test_names_a_class_takes_from_what_cant_be_read_are_unknown_not_removed(tmp_
     report = dt.check_upgrade("evt", "1.0", "2.0", code="import evt\n\nevt.Button().click(print)\n")
     assert report.breaks == 0 and report.checked[0].breaks == []
     assert [(n.path, n.status) for n in report.checked[0].notices] == [("evt.Button.click", "unknown")]
+
+
+def test_an_event_two_classes_share_is_stored_once(tmp_path):
+    """I14 of the 12-21 audit: numpy 2.2's `iinfo.__init__` was added twice. Before, a stub defined `numpy.iinfo` and
+    another class was the one users got from 2.2 on; both are labelled `numpy.iinfo`."""
+    first = {"nu/__init__.py": "class iinfo:\n    pass\n", "nu/limits.py": "class iinfo:\n    pass\n"}
+    then = {
+        "nu/__init__.py": "from nu.limits import iinfo\n__all__ = ['iinfo']\n",
+        "nu/limits.py": "class iinfo:\n    def __init__(self, t):\n        pass\n",
+    }
+    store = IndexStore.memory()
+    store.rebuild_package(
+        PackageSpec(name="nu", import_names=("nu",), tier="B"),
+        _snapshots(tmp_path, {"1": first, "2": then}, "nu", ()),
+    )
+    rows = [tuple(r) for r in store.conn.execute("SELECT path, ordinal, kind, detail FROM events")]
+    assert any(r[0] == "nu.iinfo.__init__" for r in rows)
+    assert len(rows) == len(set(rows))

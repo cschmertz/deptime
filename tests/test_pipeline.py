@@ -1029,3 +1029,87 @@ def test_explain_installed_valid_pin(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "_dt", lambda _settings: FakeDt())
     assert cli.main(["explain", "--file", str(tb), "--installed", "httpx==0.28.1"]) == 0
     assert seen["installed"] == {"httpx": "0.28.1"}
+
+
+def _platform_client(names: list[str], serve: bool = True) -> httpx.Client:
+    """PyPI with release 1.0.0 as `names`, one wheel per platform; each wheel's `Client` is named for its file."""
+    wheels = {
+        n: _wheel(f"class Client:\n    def from_{n.rsplit('-', 1)[-1][:5]}(self):\n        pass\n")
+        for n in names
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == "https://pypi.org/simple/fakepkg/":
+            return httpx.Response(200, json=_project_page("fakepkg", wheels))
+        name = str(request.url).rsplit("/", 1)[-1]
+        return httpx.Response(200, content=wheels[name]) if serve and name in wheels else httpx.Response(404)
+
+    return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+def test_a_release_caught_while_its_files_were_uploading_is_read_again(tmp_path):
+    """I16 of the 12-21 audit: scikit-learn 1.10.0 was read from the macOS wheel uploaded four seconds before the
+    first manylinux one, and its cached snapshot was used ever after."""
+    mac, linux = (
+        "fakepkg-1.0.0-cp312-cp312-macosx_10_13_x86_64.whl",
+        "fakepkg-1.0.0-cp312-cp312-manylinux1_x86_64.whl",
+    )
+    store, log = IndexStore.memory(), []
+
+    def run(names: list[str], serve: bool = True, **kwargs) -> IngestReport:
+        with _platform_client(names, serve) as client:
+            return ingest_package(
+                SPEC,
+                POLICY,
+                store,
+                tmp_path,
+                client=client,
+                today=date(2026, 10, 17),
+                log=log.append,
+                **kwargs,
+            )
+
+    def source() -> str:
+        return store.releases("fakepkg")[0]["source_file"]
+
+    assert run([mac]).built == ["1.0.0"] and source() == mac
+    # The other wheel can't be read, or this run reads none: the release keeps the snapshot it has.
+    for kwargs in ({"serve": False}, {"cached_only": True}):
+        kept = run([mac, linux], **kwargs)
+        assert (kept.cached, kept.failed, source()) == (["1.0.0"], {}, mac)
+    assert any("1.0.0" in line and "macosx" in line for line in log)
+    again = run([mac, linux])
+    assert (again.built, again.cached, source()) == (["1.0.0"], [], linux)
+    assert run([mac, linux]).cached == ["1.0.0"]
+
+
+def test_a_coverage_rule_that_stops_matching_is_reported(tmp_path):
+    """I11 of the 12-21 audit: such a rule was skipped without a word, and the names it serves would read removed."""
+    rule = ServedRule(
+        file="fakepkg/_client.py", when="DeprecationWarning", module="fakepkg.old", serves="fakepkg._client"
+    )
+    holds = ServedRule(
+        file="fakepkg/_client.py", when="class Client", module="fakepkg.now", serves="fakepkg._client"
+    )
+    never = ServedRule(
+        file="fakepkg/_client.py", when="no such text", module="fakepkg.no", serves="fakepkg._client"
+    )
+    spec = PackageSpec(name="fakepkg", import_names=("fakepkg",), tier="B", served=(rule, holds, never))
+    lines: list[str] = []
+    for _ in range(2):  # from the artifacts, then from the cached snapshots
+        with _client() as http:
+            report = ingest_package(
+                spec,
+                POLICY,
+                IndexStore.memory(),
+                tmp_path,
+                client=http,
+                today=date(2026, 10, 17),
+                log=lines.append,
+            )
+        assert len(report.stale_rules) == 2
+        stale, dead = report.stale_rules
+        assert "DeprecationWarning" in stale and "2.0.0" in stale and "1.0.0" in stale
+        assert "no such text" in dead and "no release" in dead
+    assert sum("DeprecationWarning" in line for line in lines) == 2
+    assert "DeprecationWarning" in coverage_summary([report])

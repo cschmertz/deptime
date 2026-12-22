@@ -134,6 +134,9 @@ In order. The first line of each phase is what it delivers.
   module a package ships (`aiohttp.test_utils`), a metaclass's methods.
 - [x] **DT-DATA-110**: a module the build's Python can't parse is recorded and reads `unknown`; it vanished silently.
 - [x] **DT-DATA-111**: Pillow 9's `ImageFont.LAYOUT_BASIC` and the other 22 old constants, with their replacements.
+- [x] **DT-DATA-112**: the build notices what went unseen: a release read while its files were still uploading
+  (scikit-learn 1.10.0), a coverage.toml rule that stops matching, one package losing its releases, and a hint whose
+  quote left its page (checked weekly; six Starlette hints fixed). An event is stored once.
 
 **Keywords that go into a catch-all, found by #89 (2026-12-12)**
 - [x] **DT-QA-30**: how often real code passes a keyword a function takes only through `**kwargs` (which DepTime

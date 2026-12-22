@@ -975,10 +975,12 @@ class IndexStore:
             )
             self.conn.executemany(
                 "INSERT INTO events(package, path, ordinal, prev_ordinal, kind, detail) VALUES (?, ?, ?, ?, ?, ?)",
-                [
+                # Once each (DT-DATA-112): two classes that share a public name give the same event, as numpy 2.2's
+                # `iinfo` did when its stub stopped being one.
+                dict.fromkeys(
                     (name, ev.path, o, p, ev.kind, json.dumps(ev.detail, sort_keys=True))
                     for o, p, ev in events
-                ],
+                ),
             )
             self.conn.executemany(
                 "INSERT INTO replacements(package, path, target, confidence, source, evidence) VALUES (?, ?, ?, ?, ?, ?)",

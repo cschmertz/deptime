@@ -16,16 +16,16 @@ which of a project's code a dependency update breaks. Everything done before 202
 
 ---
 
-## Current state: stable, v1.5.0
+## Current state: stable, v1.5.1
 
-- **Released:** 1.5.0 (2026-12-22) is on PyPI, the MCP Registry and GitHub: the six tools, the upgrade check (a
+- **Released:** 1.5.1 (2026-12-22) is on PyPI, the MCP Registry and GitHub: the six tools, the upgrade check (a
   command, a GitHub Action, an MCP tool and a Claude Code plugin command), and the 1.x promise in CHANGELOG.md's
   versioning section: the contract only grows.
 - **Index:** 60 packages and 7,368 releases on 2026-12-19 (`SNAPSHOT_FORMAT` 32, schema 2); `index.sqlite.xz` is
   56.4 MB and the `.gz` 86.7 MB. `build-index` runs at 04:17 and 16:17 UTC, replaces the rolling `index` release and
   signs it. A build with no extraction change usually takes under 20 minutes; a `SNAPSHOT_FORMAT` bump means one cold
   build of 3 to 4.5 hours (format 31's: 3 h; format 32's: 4 h 25 min, transformers' job 3 h 33 min of it).
-- **Checks that run without anyone:** `ci` on every push (868 offline tests), and `bench` on every code change and
+- **Checks that run without anyone:** `ci` on every push (890 offline tests), and `bench` on every code change and
   every published index. `bench` fails on a benchmark drop of more than 2 points, on any single holdout or traceback
   answer that was right in the baseline and is wrong now (DT-QA-31), and on the published index itself
   (`tests/test_golden.py`, DT-QA-03): older than 48 h, a package's newest release on PyPI for more than 24 h without
@@ -121,6 +121,8 @@ In order. The first line of each phase is what it delivers.
 - [x] **DT-CORE-103** (2026-12-21): the command line refreshes its index once a day, as the MCP server does.
 - [x] **DT-CORE-104** (2026-12-22): on Windows, piped reports, answers and tracebacks are UTF-8. A `→` in the report
   stopped `check-upgrade` with exit 2.
+- [x] **DT-OSS-28** (2026-12-22): `git` and `gh` are started from one place, and the plugin's hint names only the kind of
+  error.
 
 **Keywords that go into a catch-all, found by #89 (2026-12-12)**
 - [x] **DT-QA-30**: how often real code passes a keyword a function takes only through `**kwargs` (which DepTime

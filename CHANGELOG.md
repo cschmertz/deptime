@@ -61,6 +61,17 @@ are data: they can grow in any release.)
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-22
+
+Fixes for Windows, and one way of starting `git` and `gh`. Nothing is added, renamed or removed. Update if you run
+`check-upgrade` on projects you didn't write.
+
+### Changed
+- In a partial clone (`git clone --filter=...`), `check-upgrade` doesn't let git download the files it lacks: it exits 2
+  and says so. Set git's own `GIT_NO_LAZY_FETCH=0` to allow it. The GitHub Action sets it (DT-OSS-28).
+- The Claude Code plugin's hint names the kind of error and no longer repeats the line (DT-OSS-28).
+- Without git, `check-upgrade` says "git isn't on PATH" (DT-OSS-28).
+
 ### Fixed
 - On Windows, a report or an answer sent to a pipe or a file is UTF-8. With Python 3.12 to 3.14 it took the system's code
   page, which has no `→`, so `check-upgrade` stopped with exit 2 and no report whenever a version changed (DT-CORE-104).
@@ -1077,7 +1088,8 @@ A documentation release: the code is 0.1.13's, and every answer is the same.
 - The prebuilt index of 52 packages, downloaded on first run and refreshed daily; `deptime index pull|status|pack`;
   offline mode (`DEPTIME_OFFLINE=1`).
 
-[Unreleased]: https://github.com/cschmertz/deptime/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/cschmertz/deptime/compare/v1.5.1...HEAD
+[1.5.1]: https://github.com/cschmertz/deptime/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/cschmertz/deptime/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/cschmertz/deptime/compare/v1.3.2...v1.4.0
 [1.3.2]: https://github.com/cschmertz/deptime/compare/v1.3.1...v1.3.2

@@ -25,7 +25,7 @@ which of a project's code a dependency update breaks. Everything done before 202
   56.4 MB and the `.gz` 86.7 MB. `build-index` runs at 04:17 and 16:17 UTC, replaces the rolling `index` release and
   signs it. A build with no extraction change usually takes under 20 minutes; a `SNAPSHOT_FORMAT` bump means one cold
   build of 3 to 4.5 hours (format 31's: 3 h; format 32's: 4 h 25 min, transformers' job 3 h 33 min of it).
-- **Checks that run without anyone:** `ci` on every push (845 offline tests), and `bench` on every code change and
+- **Checks that run without anyone:** `ci` on every push (846 offline tests), and `bench` on every code change and
   every published index. `bench` fails on a benchmark drop of more than 2 points, on any single holdout or traceback
   answer that was right in the baseline and is wrong now (DT-QA-31), and on the published index itself
   (`tests/test_golden.py`, DT-QA-03): older than 48 h, a package's newest release on PyPI for more than 24 h without

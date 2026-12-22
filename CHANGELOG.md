@@ -96,6 +96,8 @@ are data: they can grow in any release.)
 - `check-upgrade` compares pin files in a folder with an accent or any other non-ASCII letter in its name, sees either of
   the two versions a `uv.lock` can hold of one package, and reads a pin that moves from one file of a project to another
   as an update (DT-CORE-101).
+- On Windows, `check-upgrade --annotations` works when the project is on another drive than the current directory. It
+  used to exit 2.
 
 ## [1.3.2] - 2026-12-21
 

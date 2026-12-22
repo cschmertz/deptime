@@ -571,6 +571,19 @@ def test_one_projects_update_doesnt_fail_another(tmp_path, settings, monkeypatch
     assert "`b/main.py:3`" in out and "wasn't checked against" not in out
 
 
+def test_annotations_for_a_project_on_another_drive(tmp_path, settings, monkeypatch, capsys):
+    """On Windows no relative path leads from `D:` to `C:`, and the check exited 2 instead of giving its answer."""
+
+    def relpath(path, start):
+        raise ValueError("path is on mount 'C:', start on mount 'D:'")
+
+    _put(tmp_path, {"requirements.txt": "httpx==0.27.2\n", "a.py": CODE})
+    monkeypatch.setattr(cli.os.path, "relpath", relpath)
+    args = ("--package", "httpx", "--to", "0.28.1", "--annotations")
+    assert _cli(monkeypatch, settings, str(tmp_path), *args) == 1
+    assert "::error file=a.py,line=3," in capsys.readouterr().out
+
+
 def test_a_change_with_no_version_to_read_is_named(tmp_path, settings, monkeypatch, capsys):
     """DT-CORE-101: "No covered package's version changed" was printed when one did."""
     _repo(

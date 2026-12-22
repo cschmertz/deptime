@@ -285,7 +285,10 @@ def _check_upgrade(args: argparse.Namespace, settings: Settings) -> int:
     else:
         sys.stdout.write(text)
     if args.annotations:
-        prefix = os.path.relpath(root, Path.cwd()).replace(os.sep, "/")
+        try:
+            prefix = os.path.relpath(root, Path.cwd()).replace(os.sep, "/")
+        except ValueError:  # on Windows, a project on another drive: no path leads there from here
+            prefix = "."
         sys.stdout.write(upgrade.to_annotations(result, "" if prefix == "." else prefix))
     return 1 if result.breaks else 2 if result.pins_unread else 0
 

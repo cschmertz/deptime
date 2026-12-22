@@ -121,8 +121,9 @@ In order. The first line of each phase is what it delivers.
 - [x] **DT-CORE-103** (2026-12-21): the command line refreshes its index once a day, as the MCP server does.
 - [x] **DT-CORE-104** (2026-12-22): on Windows, piped reports, answers and tracebacks are UTF-8. A `→` in the report
   stopped `check-upgrade` with exit 2.
-- [x] **DT-OSS-28** (2026-12-22): `git` and `gh` are started from one place, and the plugin's hint names only the kind of
-  error.
+- [x] **DT-OSS-28** (2026-12-22): a checked project can't choose the program DepTime runs: `git` and `gh` come from PATH,
+  never the current directory (Windows), and git ignores the project's settings that name a program. The plugin's hint
+  quotes nothing from the output.
 
 **Keywords that go into a catch-all, found by #89 (2026-12-12)**
 - [x] **DT-QA-30**: how often real code passes a keyword a function takes only through `**kwargs` (which DepTime

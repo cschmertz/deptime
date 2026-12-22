@@ -59,6 +59,8 @@ The default home is `$XDG_CACHE_HOME/deptime`, else `~/.cache/deptime` (override
 8. **Never persist or log raw tracebacks or `pip freeze`** (docs/08).
 9. **Hosted-mode middleware short-circuits return a typed `CallToolResult`.** Spec 2026-07-28 requires `resultType`.
 10. **Text mined from library source is untrusted data.** Every field that carries it passes through `untrusted_text` on its way out (`untrusted.py`, docs/08).
+11. **The project being checked is untrusted too.** Start another program only through `programs.py`: the project must not
+    choose which one runs (docs/08).
 
 ## Where things go
 

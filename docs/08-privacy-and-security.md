@@ -36,6 +36,20 @@
 - **Build log:** exception text, which can quote an archive's file names, is logged on one line, so it can't start a GitHub Actions workflow command (`::add-mask::`, `::error::`).
 - **Scope:** only allowlisted, popular packages (`src/deptime/coverage.toml`).
 
+## Untrusted projects we *check*
+
+`deptime check-upgrade` reads code its user may not trust: a pull request's, or a fresh clone's. It parses the files and never
+imports or runs them. The only program it starts is `git`, and `src/deptime/programs.py` is the only place that starts one
+(DT-OSS-28):
+
+- **Which `git`:** the one in PATH's absolute folders. Windows would look in the current directory first, so a project could
+  ship a `git.exe`. `gh`, for `index pull --verify`, is found the same way.
+- **What git runs:** nothing the project's settings name. `core.fsmonitor` is off, a bare repository inside the project isn't
+  used (`safe.bareRepository=explicit`, git 2.38 and later), and a partial clone's missing files aren't fetched
+  (`GIT_NO_LAZY_FETCH=1`, git 2.45 and later). A user who trusts the clone sets `GIT_NO_LAZY_FETCH=0`; the GitHub Action
+  does, since `actions/checkout` wrote that clone's settings.
+- **Gap:** an older git ignores the last two.
+
 ## Untrusted content we *emit*
 
 Deprecation messages come from third-party source. A malicious or compromised package could plant prompt-injection text in them. Mitigations:
@@ -77,4 +91,5 @@ Deprecation messages come from third-party source. A malicious or compromised pa
 - No secrets are needed for local mode.
 - CI uses the built-in `GITHUB_TOKEN` (release upload) and PyPI trusted publishing (no stored token).
 - Dependencies are locked in `uv.lock`, and GitHub Actions are pinned to commit SHAs. Dependabot proposes updates to both weekly, and CI runs `pip-audit` over every locked package (DT-OSS-07).
-- The Claude Code plugin hook is stdlib-only Python with **no network calls**.
+- The Claude Code plugin hook is stdlib-only Python with **no network calls**. Its hint names the kind of error and repeats
+  nothing from the output, which can be any file's or web page's text (DT-OSS-28).

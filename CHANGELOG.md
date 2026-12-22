@@ -72,6 +72,18 @@ Fixes for Windows, and one way of starting `git` and `gh`. Nothing is added, ren
 - The Claude Code plugin's hint names the kind of error and no longer repeats the line (DT-OSS-28).
 - Without git, `check-upgrade` says "git isn't on PATH" (DT-OSS-28).
 
+### Security
+Found by an audit on 2026-12-21; nobody reported them. The details were added here once 1.5.1 was out (DT-OSS-28).
+- On Windows, `git` was looked for in the current directory before PATH. `check-upgrade` run inside a project that ships
+  its own `git.exe` ran that file (0.2.0 to 1.5.0; the flaw GitPython had as CVE-2023-40590). `gh` had the same problem
+  when an index download is verified (from 0.1.9). Both now come from PATH's absolute folders only.
+- `check-upgrade` could run a program named in the checked project's own git settings (0.2.0 to 1.5.0): a file monitor
+  (`core.fsmonitor`), or the command that fetches a partial clone's missing files. A clone doesn't carry those
+  settings, so it took an unpacked archive with a `.git` folder, or a repository committed inside another and named as the
+  project. git now ignores the first, fetches nothing, and refuses the nested repository.
+- The Claude Code plugin's hint quoted up to 200 characters of the error line (0.1.0 to 1.5.0), so text planted in a file or a
+  web page could reach Claude as if the user's own setup had said it. It now quotes nothing.
+
 ### Fixed
 - On Windows, a report or an answer sent to a pipe or a file is UTF-8. With Python 3.12 to 3.14 it took the system's code
   page, which has no `→`, so `check-upgrade` stopped with exit 2 and no report whenever a version changed (DT-CORE-104).

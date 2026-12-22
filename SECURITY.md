@@ -7,6 +7,8 @@ Please report vulnerabilities **privately** through GitHub's "Report a vulnerabi
 - **Index ingestion:** anything that makes `deptime ingest` execute package code, escape the extraction directory, or accept a tampered artifact.
 - **Index distribution:** bypassing the manifest checksum or schema checks in `deptime index pull`, or the automatic refresh, or getting an index accepted by `--verify` that this repository's build workflow didn't produce.
 - **Prompt injection through mined text:** deprecation strings from third-party packages that could steer an agent (see docs/08).
+- **The project being checked:** anything that makes `deptime check-upgrade` run a program, or read outside the project,
+  because of what the project contains.
 - **The hosted server (`deptime serve`):** request handling, rate limits, transport security settings.
 - **The Claude Code plugin hook** (`integrations/claude-code/scripts/suggest_deptime.py`).
 

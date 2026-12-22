@@ -246,12 +246,29 @@ def cmd_check_upgrade(args: argparse.Namespace, settings: Settings) -> int:
         return 2
 
 
+def _can_write(out: Path) -> bool:
+    """Whether `--output` may write here: a new file, or one that is empty or an earlier report (DT-OSS-29). A project
+    can hold a link named like the report, so a link to nothing is refused and a link to a file is judged by the file."""
+    from deptime import upgrade
+
+    if not out.exists():
+        return not out.is_symlink()
+    if not out.is_file():
+        return True  # /dev/null, a pipe; a directory fails with its own message
+    with out.open("rb") as f:
+        start = f.read(200).decode("utf-8", "replace").replace("\r\n", "\n")
+    return not start or start.startswith((upgrade.REPORT_TITLE + "\n", upgrade.REPORT_JSON))
+
+
 def _check_upgrade(args: argparse.Namespace, settings: Settings) -> int:
     from deptime import suppressions, upgrade
 
     root = Path(args.path).resolve()
     if not root.is_dir():
         _err(f"deptime: {args.path} is not a directory")
+        return 2
+    if args.output and not _can_write(Path(args.output)):
+        _err(f"deptime: {args.output} wasn't written by deptime, so it isn't replaced; name another file")
         return 2
     try:
         updates = _upgrade_changes(args, root, load_coverage(settings.coverage_file))
@@ -422,7 +439,11 @@ def cmd_serve(args: argparse.Namespace, settings: Settings) -> int:
 
     # One host for both: the MCP transport checks Host/Origin only when the app is told it serves loopback (D3).
     settings = replace(settings, host=args.host or settings.host, port=args.port or settings.port)
-    uvicorn.run(create_app(settings), host=settings.host, port=settings.port)
+    # uvicorn believes `X-Forwarded-For` from 127.0.0.1 unless told not to, before `metering.identify` applies
+    # DEPTIME_TRUST_PROXY_HEADERS; its access log prints callers' addresses (DT-OSS-29, docs/08).
+    uvicorn.run(
+        create_app(settings), host=settings.host, port=settings.port, proxy_headers=False, access_log=False
+    )
     return 0
 
 

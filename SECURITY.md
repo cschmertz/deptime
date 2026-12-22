@@ -14,7 +14,7 @@ Please report vulnerabilities **privately** through GitHub's "Report a vulnerabi
 
 ## Design notes
 
-- **Local mode** (`deptime mcp`) sends nothing anywhere. The only network request is downloading the prebuilt index from this repository's GitHub Releases.
+- **Local mode** (`deptime mcp`) sends nothing anywhere. The only network request is downloading the prebuilt index from this repository's GitHub Releases; checking its signature (below) also fetches Sigstore's trust roots.
 - **Packages are never imported or executed** during indexing. Analysis is static, with griffe and `allow_inspection=False`.
 
 ## Verifying the index
@@ -35,4 +35,4 @@ What it proves: the file was built by this repository's workflow from a commit o
 
 ## Releases
 
-`release.yml` publishes to PyPI with trusted publishing, so no token is stored anywhere. Its publishing job runs in the `pypi` environment, which only `v*` tags can use, and first checks that the tagged commit is on `main`. Release tags can't be moved or deleted once pushed.
+`release.yml` publishes to PyPI with trusted publishing, so no token is stored anywhere. It first checks that the tagged commit is on `main` and runs the tests, then builds with the build backend `uv.lock` pins by hash. The job that can publish runs nothing but the upload, in the `pypi` environment, which only `v*` tags can use. Release tags can't be moved or deleted once pushed.

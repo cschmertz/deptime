@@ -100,6 +100,14 @@ are data: they can grow in any release.)
 ### Security
 - A file in a covered package whose name isn't a module name, such as a sentence written for a model to read, no longer
   becomes a path in answers (DT-DATA-113, with the next index build).
+- `check-upgrade --output` replaces only an empty file or an earlier report, and exits 2 otherwise (DT-OSS-29). It
+  replaced any file it was given, also through a link in the project named like the report.
+- A Python file, `deptime.toml`, lockfile or index manifest nested thousands of levels deep is reported as not read. It
+  ended `check-upgrade` with a traceback and exit code 1, the code for a break (DT-OSS-29).
+- `deptime serve` no longer takes a caller's address from `X-Forwarded-For` unless `DEPTIME_TRUST_PROXY_HEADERS` is set:
+  uvicorn did for a proxy on the same machine, so a caller could dodge the limits. It no longer logs addresses
+  (DT-OSS-29).
+- Releases are built with a build backend pinned by hash, in a job that can't publish (DT-OSS-29).
 
 ## [1.5.1] - 2026-12-22
 

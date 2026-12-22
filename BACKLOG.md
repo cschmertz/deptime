@@ -149,7 +149,6 @@ In order. The first line of each phase is what it delivers.
 - [x] **DT-CORE-108**: `typing.Dict` and its like are read as the class they stand for; `diff_versions` names the release
   read for each end and refuses an impossible date; an import name passed as `package` names the distribution; `conda
   list` output is read; a whole `pip freeze` rules out a package it doesn't list.
-
 - [x] **DT-CORE-109**: the upgrade check reads names in their own scope and type hints (`df: pd.DataFrame`), lists a
   star import as not read, reads tracked files in folders called `env`, `build` or `dist`, and exits 2 on a setting it
   can't use. On 315 labelled updates no verdict changes (numbers in the commit).
@@ -157,6 +156,9 @@ In order. The first line of each phase is what it delivers.
   says "required from" and not "gone in" for an argument, and never "No breaks found" when nothing was read.
 - [ ] **DT-CORE-111** (held until a wrong or missed answer is reported): objects kept on `self.x`, and one positional
   argument too many on an instance (`df.sort_index(0)`).
+- [x] **DT-OSS-29**: input nested past what a parser follows is a file not read, not a crash; `--output` replaces only
+  DepTime's own reports; `serve` believes no forwarded address by default and logs none; a release is tested and built
+  apart from the token that publishes it, with a pinned build backend; docs/08 says what is really logged.
 
 **Keywords that go into a catch-all, found by #89 (2026-12-12)**
 - [x] **DT-QA-30**: how often real code passes a keyword a function takes only through `**kwargs` (which DepTime

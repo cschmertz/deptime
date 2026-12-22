@@ -337,7 +337,7 @@ def read_pins(root: Path, rev: str | None = None) -> Pins:
     for lock in locks:
         try:
             held = _lock_pins(tree.read(lock) or "")
-        except (OSError, ValueError) as exc:  # a TOML error is a ValueError
+        except (OSError, ValueError, RecursionError) as exc:  # a TOML error is a ValueError
             pins.problems.append(f"{lock}: {type(exc).__name__}: {exc}")
             continue
         pins.by_file[lock] = {name: versions[-1] for name, versions in held.items()}
@@ -346,7 +346,7 @@ def read_pins(root: Path, rev: str | None = None) -> Pins:
     for rel in [*reqs, *projects]:
         try:
             named = _requirements(tree, rel, set()) if rel in reqs else _pyproject(tree.read(rel) or "")
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, RecursionError) as exc:
             # One in a subdirectory that isn't TOML is a template or a test's input, not a project.
             if rel in reqs or rel == "pyproject.toml" or isinstance(exc, OSError):
                 pins.problems.append(f"{rel}: {type(exc).__name__}: {exc}")
@@ -363,7 +363,7 @@ def project_name(root: Path) -> str | None:
     and its version changing is no dependency update."""
     try:
         data = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
     tool = data.get("tool")
     poetry = tool.get("poetry") if isinstance(tool, dict) else None

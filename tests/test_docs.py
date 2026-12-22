@@ -68,13 +68,33 @@ def test_every_workflow_installs_the_index_only_once_its_provenance_is_verified(
 @pytest.mark.skipif(SDIST, reason=".github/workflows is not included in the sdist")
 def test_a_release_publishes_only_a_tagged_commit_on_main():
     """G1: the `pypi` environment accepts only `v*` tags (a repository setting), but a tag can name a commit on any
-    branch, so the publishing job checks that the tagged commit is on `main` before it builds anything."""
+    branch, so the first job checks that the tagged commit is on `main` before anything is built."""
+    test, build, pypi = _release_jobs("test", "build", "pypi")
+    assert "fetch-depth: 0" in test, "the check needs main's history"
+    assert re.search(r"git merge-base --is-ancestor \S+ origin/main", test)
+    assert "needs: test" in build and "needs: build" in pypi and "environment: pypi" in pypi
+
+
+def _release_jobs(*names: str) -> list[str]:
     workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
-    pypi = workflow.split("\n  pypi:\n", 1)[1].split("\n  mcp-registry:\n", 1)[0]
-    assert "environment: pypi" in pypi
-    assert "fetch-depth: 0" in pypi, "the check needs main's history"
-    check = re.search(r"git merge-base --is-ancestor \S+ origin/main", pypi)
-    assert check and check.start() < pypi.index("uv build") < pypi.index("pypa/gh-action-pypi-publish")
+    jobs = dict(re.findall(r"(?ms)^  ([\w-]+):\n(.*?)(?=^  [\w-]+:\n|\Z)", workflow.split("\njobs:\n", 1)[1]))
+    return [jobs[name] for name in names]
+
+
+@pytest.mark.skipif(SDIST, reason=".github/workflows is not included in the sdist")
+def test_the_job_that_can_publish_runs_nothing_else():
+    """S9: the tests' dependencies and the build backend ran beside the token that uploads to PyPI."""
+    test, build, pypi = _release_jobs("test", "build", "pypi")
+    assert "id-token" not in test + build
+    assert "id-token: write" in pypi
+    assert re.findall(r"uses: ([\w./-]+)@", pypi) == [
+        "actions/download-artifact",
+        "pypa/gh-action-pypi-publish",
+    ]
+    assert not re.search(r"(?m)^\s*(?:- )?run:", pypi)
+    # The backend is the one uv.lock pins by hash, not the newest one at release time.
+    assert "--no-build-isolation" in build and "--locked --only-group build" in build
+    assert re.search(r'name = "hatchling"\nversion = ', (ROOT / "uv.lock").read_text(encoding="utf-8"))
 
 
 @pytest.mark.skipif(SDIST, reason=".github/workflows is not included in the sdist")

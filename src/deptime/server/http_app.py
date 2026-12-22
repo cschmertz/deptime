@@ -1,7 +1,8 @@
 """ASGI app: MCP at /mcp (stateless Streamable HTTP, spec 2026-07-28) plus a JSON API at /v1/*.
 
-Run: `deptime serve`, or `uvicorn --factory deptime.server.http_app:create_app` with DEPTIME_HOST set to the host
-uvicorn binds: when that host is loopback, every route checks Host/Origin as the MCP transport does (DT-HOST-07).
+Run: `deptime serve`, or `uvicorn --factory --no-proxy-headers --no-access-log deptime.server.http_app:create_app` with
+DEPTIME_HOST set to the host uvicorn binds: when that host is loopback, every route checks Host/Origin as the MCP
+transport does (DT-HOST-07).
 """
 
 from __future__ import annotations

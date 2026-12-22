@@ -740,6 +740,11 @@ def uses_in(
         reader = _Reader(roots, package)
         if any(root.partition(".")[0] in code for root in roots):  # else nothing in it can use the package
             reader.visit(tree)
-    except (SyntaxError, ValueError, RecursionError):
+    except (
+        SyntaxError,
+        ValueError,
+        RecursionError,
+        MemoryError,
+    ):  # MemoryError: the parser's own stack overflowed
         return None
     return reader.uses

@@ -971,8 +971,13 @@ def _headline(result: UpgradeCheckResult) -> list[str]:
     return lines
 
 
+# How a report begins, in each format: `--output` replaces only a file that starts like one (`cli._can_write`).
+REPORT_TITLE = "## DepTime upgrade check"
+REPORT_JSON = '{\n  "project": '
+
+
 def to_markdown(result: UpgradeCheckResult) -> str:
-    lines = ["## DepTime upgrade check", "", *_headline(result)]
+    lines = [REPORT_TITLE, "", *_headline(result)]
     for p in result.checked:
         if p.resolved_version is None:
             continue  # named at the top, with why

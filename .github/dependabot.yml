@@ -13,7 +13,8 @@ updates:
     # increase-if-necessary` doesn't stop it: its uv jobs ran with requirements-update-strategy null (12-05). Put the
     # old minimum back on the PR's branch and run `uv lock` (the lock stores it) before merging; `lockfile-only` would
     # also drop the PR for a release past a cap, such as mcp 3.
-    # hatchling is only the build requirement, so a PR for it can only raise the minimum (#92).
+    # A PR for hatchling, the build requirement, raises its minimum (#92). uv.lock pins the version releases are built
+    # with: `uv lock --upgrade-package hatchling` moves it.
     ignore:
       - dependency-name: hatchling
     groups:

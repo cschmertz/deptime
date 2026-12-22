@@ -72,7 +72,8 @@ def load(project: Path | None = None) -> tuple[Suppression, ...]:
     root = project or Path(os.environ.get("DEPTIME_PROJECT_DIR", "").strip() or Path.cwd())
     try:
         entries, source = _entries(root)
-    except (OSError, ValueError) as exc:  # TOMLDecodeError and UnicodeDecodeError are ValueErrors
+    # TOMLDecodeError and UnicodeDecodeError are ValueErrors; RecursionError: nested past what tomllib follows.
+    except (OSError, ValueError, RecursionError) as exc:
         print(f"deptime: suppressions not read: {type(exc).__name__}: {exc}", file=sys.stderr)
         return ()
     out = []

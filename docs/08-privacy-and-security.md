@@ -4,7 +4,7 @@
 
 `deptime mcp` and the CLI answer every question from a local SQLite file.
 
-- **The only network request:** downloading `manifest.json` and the index (`index.sqlite.xz`; deptime 0.1.3 and earlier fetch the same file as `index.sqlite.gz`) from this repo's GitHub Releases, at most once a day. Like any download, it reveals the user's IP address to GitHub.
+- **The only network request:** downloading `manifest.json` and the index (`index.sqlite.xz`; deptime 0.1.3 and earlier fetch the same file as `index.sqlite.gz`) from this repo's GitHub Releases, at most once a day. Like any download, it reveals the user's IP address to GitHub. With `--verify` or `DEPTIME_VERIFY_INDEX=1`, the GitHub CLI also fetches Sigstore's current trust roots, from `tuf-repo-cdn.sigstore.dev` and `tuf-repo.github.com`.
 - **No telemetry,** analytics or crash reporting.
 - **`DEPTIME_OFFLINE=1`** turns off automatic downloads: `deptime mcp`, `deptime serve` and the CLI's answers never touch the network. Commands that exist to download, `deptime index pull` and `deptime ingest`, still do when you run them.
 - **Tracebacks and `pip freeze` output** are processed in memory and never written to disk.
@@ -14,12 +14,12 @@
 | Input | May contain | Policy |
 |---|---|---|
 | `traceback` | File paths, usernames, code lines (occasionally secrets) | In memory only. **Never persisted or logged.** |
-| `pip_freeze` / `installed_versions` | Names of private and internal packages | In memory only. Logs may include **covered** package names only. |
-| API key (`DEPTIME_DEV_API_KEYS`) | Bearer secret | Logged only as a hashed id |
-| Client IP | Personal data in some jurisdictions | Truncated SHA-256 for rate limits (`metering._hash`); raw IPs are not stored by the app |
+| `pip_freeze` / `installed_versions` | Names of private and internal packages | In memory only. **Never persisted or logged.** |
+| API key (`DEPTIME_DEV_API_KEYS`) | Bearer secret | In memory only; rate limits key on its hash |
+| Client IP | Personal data in some jurisdictions | Truncated SHA-256 for rate limits (`metering._hash`); `deptime serve` turns uvicorn's access log off, so raw IPs aren't logged (DT-OSS-29). The platform or proxy in front may log them |
 
-- **What a public instance logs per call:** timestamp, tool, caller type (anonymous or key), hashed caller id, `signal.kind`, covered packages involved, finding `issue` types, confidence, latency.
-- **Before running a public instance,** publish a short privacy notice that says exactly this (DT-HOST-04).
+- **What a public instance logs per call:** nothing about the caller or the input. Start-up, index refreshes and errors go to stderr.
+- **Before running a public instance,** publish a short privacy notice that says exactly this, and what the platform in front logs (DT-HOST-04).
 
 ## Untrusted content we *ingest* (third-party packages)
 

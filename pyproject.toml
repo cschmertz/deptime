@@ -43,6 +43,9 @@ deptime = "deptime.cli:main"
 audit = [
   "pip-audit>=2.10",      # CI vulnerability audit of uv.lock (DT-OSS-07); not installed by `uv sync`
 ]
+build = [
+  "hatchling>=1.27",      # the backend release.yml builds with, pinned by uv.lock (DT-OSS-29); not installed by `uv sync`
+]
 dev = [
   "pytest>=9.1",
   "ruff>=0.17",

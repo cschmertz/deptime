@@ -268,7 +268,10 @@ def fetch_manifest(base_url: str, client: httpx.Client) -> Manifest:
     """Raises httpx.HTTPError, or ValueError for a manifest that isn't valid JSON of the expected shape."""
     resp = client.get(f"{base_url}/{MANIFEST_ASSET}")
     resp.raise_for_status()
-    return Manifest.from_dict(resp.json())  # json.JSONDecodeError is a ValueError
+    try:
+        return Manifest.from_dict(resp.json())  # json.JSONDecodeError is a ValueError
+    except RecursionError as exc:
+        raise ValueError("the manifest nests too deeply to be one") from exc
 
 
 def _validate(path: Path) -> None:

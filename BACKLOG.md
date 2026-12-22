@@ -146,6 +146,9 @@ In order. The first line of each phase is what it delivers.
 - [x] **DT-CORE-106**: with no version given, or one older than the index, a name or argument a later release added is
   reported as added there (at `low`), not as "exists; likely another cause".
 - [x] **DT-CORE-107**: a name that came back says so, and the upgrade is offered next to the pin (gradio's `Sketchpad`).
+- [x] **DT-CORE-108**: `typing.Dict` and its like are read as the class they stand for; `diff_versions` names the release
+  read for each end and refuses an impossible date; an import name passed as `package` names the distribution; `conda
+  list` output is read; a whole `pip freeze` rules out a package it doesn't list.
 
 **Keywords that go into a catch-all, found by #89 (2026-12-12)**
 - [x] **DT-QA-30**: how often real code passes a keyword a function takes only through `**kwargs` (which DepTime

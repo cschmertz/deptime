@@ -81,6 +81,11 @@ are data: they can grow in any release.)
   the index or wasn't given: pydantic 1.9's missing `field_validator` read "likely another cause".
 - A name that was gone for a few releases and came back says so, and suggests the upgrade (DT-CORE-107): gradio 4.1's
   missing `Sketchpad` is back in 4.5.
+- Smaller fixes to answers (DT-CORE-108): a class based on `typing.Dict` or another `typing` alias is checked against the
+  class it stands for (pypdf's `PageObject.extractText`, gone in 4.0, read "can't tell"); `diff_versions` says which
+  release it read when it doesn't have `to_version`, and refuses a date that doesn't exist; `sklearn` or `PIL` passed
+  as the package names the distribution to ask for; `conda list` output is read; an error cut off by the length limit
+  says so; a package a whole `pip freeze` doesn't list isn't blamed; `_pytest` paths are found.
 
 ### Security
 - A file in a covered package whose name isn't a module name, such as a sentence written for a model to read, no longer

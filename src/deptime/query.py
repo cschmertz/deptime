@@ -16,6 +16,7 @@ import types
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from datetime import date
 from functools import lru_cache
 from pathlib import Path
 
@@ -70,7 +71,7 @@ from deptime.models import (
     UncheckedUse,
     UpgradeCheckResult,
 )
-from deptime.tracebacks import ErrorSignal, imported_modules, parse_traceback
+from deptime.tracebacks import MAX_INPUT_CHARS, ErrorSignal, imported_modules, parse_traceback
 from deptime.untrusted import instruction_like, untrusted_text
 
 MAX_DIFF_EVENTS = 500
@@ -92,6 +93,8 @@ PACKAGE_MOVE_CONFIDENCE = 0.85  # "moved to the `X` package", once X is found to
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 FREEZE_RE = re.compile(r"^\s*([A-Za-z0-9][\w.-]*)\s*(?:\[[^\]]*\])?\s*==\s*([^\s;#]+)")
 PIP_LIST_RE = re.compile(r"^\s*([A-Za-z0-9][\w.-]*)\s+(\d[\w.+!-]*)\s*$")
+# `conda list`: "pydantic  1.10.12  py311h  conda-forge", whose build column holds a digit (DT-CORE-108).
+CONDA_LIST_RE = re.compile(r"^\s*([A-Za-z0-9][\w.-]*)\s+(\d[\w.+!-]*)\s+(?=\S*\d)[\w.]+(?:\s+[\w./:-]+)?\s*$")
 SEVERITY = {
     "removed": 0,
     "param_removed": 1,
@@ -211,12 +214,12 @@ OBJECT_SIGNALS = {
 
 
 def parse_installed(installed_versions: dict[str, str] | None, pip_freeze: str | None) -> dict[str, str]:
-    """Accept {"httpx": "0.28.1"}, `pip freeze` output, or `pip list` output; keys are canonicalized."""
+    """Accept {"httpx": "0.28.1"}, or the output of `pip freeze`, `pip list` or `conda list`; keys are canonicalized."""
     out: dict[str, str] = {}
     for key, value in (installed_versions or {}).items():
         out[canonicalize_name(key)] = str(value).strip().lstrip("=v ")
     for line in (pip_freeze or "").splitlines()[:5000]:
-        m = FREEZE_RE.match(line) or PIP_LIST_RE.match(line)
+        m = FREEZE_RE.match(line) or PIP_LIST_RE.match(line) or CONDA_LIST_RE.match(line)
         if m:
             out.setdefault(canonicalize_name(m.group(1)), m.group(2))
     return out
@@ -285,6 +288,8 @@ def _stdlib_member(base: str, name: str) -> bool | stdlib.StdlibMember | None:
         obj = getattr(sys.modules.get(module) or importlib.import_module(module), attr)
     except Exception:  # not there in this Python: say nothing
         return None
+    # `typing.Dict` stands for `dict` (DT-CORE-108): pypdf's `PageObject` is one, and its `extractText` went in 4.0.
+    obj = origin if isinstance(origin := getattr(obj, "__origin__", None), type) else obj
     if not isinstance(obj, type):
         return None
     changed = stdlib.lookup_member(f"{module}.{attr}", name) or stdlib.lookup_member(
@@ -540,10 +545,28 @@ def _before_index(rels: list[sqlite3.Row]) -> str:
     return f" If it was removed before {rels[0]['version']}, the earliest release DepTime indexes, it won't show here."
 
 
+def _is_version(text: str) -> bool:
+    try:
+        Version(text)
+    except InvalidVersion:
+        return False
+    return True
+
+
+def _is_date(text: str) -> bool:
+    try:
+        date.fromisoformat(text)
+    except ValueError:
+        return False
+    return True
+
+
 def _older_or_unknown(name: str, installed: str | None, rels: list[sqlite3.Row]) -> str:
     """Why an answer about when a name came can't say the installed version predates it (DT-CORE-106)."""
     if installed is None:
         return f" Which {name} is installed wasn't given: if it is older, that is the cause."
+    if not _is_version(installed):
+        return f" The {name} version given isn't one DepTime can read: if it is older, that is the cause."
     return f" Your {installed} is older than {rels[0]['version']}, the earliest release DepTime indexes."
 
 
@@ -760,7 +783,7 @@ class DepTime:
 
     def _qualify(self, spec: PackageSpec, path: str) -> str:
         path = path.strip().removesuffix("()")
-        if any(path == n or path.startswith(n + ".") for n in spec.import_names):
+        if any(path == n or path.startswith(n + ".") for n in (*spec.import_names, *spec.internal_names)):
             return path
         return f"{spec.import_names[0]}.{path}"
 
@@ -907,6 +930,12 @@ class DepTime:
         if self.store is None:
             return self._no_index_note()
         configured = self.coverage.get(name) is not None
+        owners = [
+            p.name for p in self.coverage.packages if name in {canonicalize_name(n) for n in p.import_names}
+        ]
+        if not configured and owners:  # `sklearn` for scikit-learn (DT-CORE-108)
+            say = _and([f'package="{o}"' for o in owners], "or")
+            return f"{name} is the import name of {_and(owners)}; call again with {say}."
         under = None if configured else self.coverage.installed_under(name)
         if under is not None:
             ranges = [str(r.specifier) for r in under.installed_as if canonicalize_name(r.name) == name]
@@ -1445,8 +1474,13 @@ class DepTime:
             return SymbolCheck(
                 path=full,
                 status="unknown",
-                hint=f"{prefix} inherits from {_and([f'`{b}`' for b in unread])}, from another distribution DepTime"
-                " can't check here, which may have it",
+                hint=f"{prefix} inherits from {_and([f'`{b}`' for b in unread])}, "
+                + (
+                    "in the standard library, which DepTime can't check here"
+                    if all(b.partition(".")[0] in sys.stdlib_module_names for b in unread)
+                    else "from another distribution DepTime can't check here"
+                )
+                + ", which may have it",
             )
         if own:
             return SymbolCheck(
@@ -1941,9 +1975,18 @@ class DepTime:
             )
         assert self.store is not None
         rels = self.store.releases(name)
+        by_date = bool(DATE_RE.match(from_version))
+        if by_date and not _is_date(from_version):
+            return DiffResult(
+                package=name,
+                from_version=from_version,
+                to_version=to_version,
+                events=[],
+                note=f"from_version {from_version} isn't a date that exists. Pass a version, or a date as YYYY-MM-DD.",
+            )
         lo = (
             self.store.release_on_or_before(name, from_version)
-            if DATE_RE.match(from_version)
+            if by_date
             else self.store.resolve_version(name, from_version)[0]
         )
         hi = self.store.resolve_version(name, to_version)[0] if to_version else rels[-1]
@@ -2027,8 +2070,11 @@ class DepTime:
             hidden_by[unread.exact, unread.hint].append(at)
         notes = [
             None
-            if lo["version"] == from_version or DATE_RE.match(from_version)
-            else f"from_version resolved to nearest indexed release {lo['version']}.",
+            if lo["version"] == from_version or by_date
+            else f"from_version {from_version} resolved to nearest indexed release {lo['version']}.",
+            None
+            if not to_version or hi["version"] == to_version
+            else f"to_version {to_version} resolved to nearest indexed release {hi['version']}.",
             self._stand_in_note(name, [lo["version"], hi["version"]]),
             project.note(hidden, "event"),
             project.note(len(unseen) - len(never_seen), "never-seen path"),
@@ -2385,7 +2431,12 @@ class DepTime:
             return ExplainResult(
                 signal=None,
                 findings=[],
-                note="No Python exception line found. Pass the traceback text including the final 'SomeError: message' line.",
+                note="No Python exception line found. Pass the traceback text including the final 'SomeError: message' line."
+                + (
+                    f" DepTime reads only the last {MAX_INPUT_CHARS:,} characters, so an error before them isn't seen."
+                    if len(traceback) > MAX_INPUT_CHARS
+                    else ""
+                ),
             )
         if signal.kind == "circular_import":
             return ExplainResult(
@@ -2405,9 +2456,14 @@ class DepTime:
             named = self.coverage.packages_for_module(raiser) if raiser else []
         else:
             named = self._candidates(signal, installed)
-        candidates, rivals, owner_notes = self._import_owners(
-            named, installed, complete=bool(pip_freeze and pip_freeze.strip())
+        # A whole environment: what it doesn't list isn't installed. conda's names aren't always PyPI's
+        # (`matplotlib-base`), so its list doesn't count as one.
+        whole = bool(
+            pip_freeze
+            and pip_freeze.strip()
+            and not any(CONDA_LIST_RE.match(line) for line in pip_freeze.splitlines()[:5000])
         )
+        candidates, rivals, owner_notes = self._import_owners(named, installed, complete=whole)
         # Covered packages whose import name another distribution owns here: never searched as the callee either.
         dropped = {s.name for s in named} - {s.name for s in candidates}
         findings: list[Finding] = []
@@ -2446,7 +2502,7 @@ class DepTime:
         declared: set[str] = set()
         if signal.kind in OBJECT_SIGNALS and all(f.issue in INCONCLUSIVE_ISSUES for f in findings):
             declared = self._declared_by(raiser, installed, dropped)
-            callee = self._callee_findings(signal, installed, {s.name for s in named}, declared)
+            callee = self._callee_findings(signal, installed, {s.name for s in named}, declared, whole)
             callee = self._through_reexports(callee, installed, signal)
             if callee:
                 # A concrete change in the called package explains the error; "never existed" in the caller is noise.
@@ -2567,7 +2623,7 @@ class DepTime:
             )
             return out + ([top[f.replacements[0].source]] if f.replacements else [])  # type: ignore[list-item]
         name = f.package
-        if not f.installed_version:
+        if not f.installed_version or not _is_version(f.installed_version):
             out.append("installed_version_unknown")
         elif f.resolved_version is None:
             out.append("installed_version_before_first")
@@ -3136,6 +3192,7 @@ class DepTime:
         installed: dict[str, str],
         tried: set[str],
         declared: set[str],
+        whole: bool = False,
     ) -> list[Finding]:
         """Concrete changes in packages the traceback's code may be *calling*.
 
@@ -3157,9 +3214,10 @@ class DepTime:
         if not suffix:
             return []
         packages = [p for p in self.store.packages_with_suffix(suffix) if p not in tried]
-        if installed and "." not in suffix:
+        if installed and ("." not in suffix or whole):
             # A bare name is in most packages (`create` in 26): with the installed versions given, only those
-            # installed or required can be the callee (DT-CORE-36), not litellm for openai's `create(file_ids)`.
+            # installed or required can be the callee (DT-CORE-36), not litellm for openai's `create(file_ids)`. With
+            # a whole `pip freeze`, that holds for `Config.api_key` too: it isn't pinecone's (DT-CORE-108).
             packages = [p for p in packages if p in installed or p in declared]
         groups = [
             [p for p in packages if (p in declared) == want_declared and (p in installed) == want_installed]
@@ -3533,8 +3591,7 @@ class DepTime:
             return set()
         return {key for key, fit in verdicts.items() if fit is False}
 
-    @staticmethod
-    def _owner_unknown_note(owner: str, findings: list[Finding]) -> list[str]:
+    def _owner_unknown_note(self, owner: str, findings: list[Finding]) -> list[str]:
         """An error that names a method without its class (`sort() got an unexpected keyword argument`, as older
         Pythons and some wrappers print it), matched in several classes that changed the same way (DT-CORE-31)."""
         if "." in owner:
@@ -3548,7 +3605,10 @@ class DepTime:
             == (top.package, top.issue, top.last_version_with, top.first_version_with)
             and f.symbol.partition("(")[0].rpartition(".")[2] == owner
         ]
-        classes = [f.symbol.partition("(")[0].rpartition(".")[0].rpartition(".")[2] for f in same]
+        if top is None or top.issue == "never_existed":  # nothing changed, and there is no pin (DT-CORE-108)
+            return []
+        owners = [(f.package, f.symbol.partition("(")[0].rpartition(".")[0]) for f in same]
+        classes = [path.rpartition(".")[2] for package, path in owners if self._is_class(package, path)]
         if len(set(classes)) < 2:
             return []
         return [
@@ -3807,6 +3867,14 @@ class DepTime:
             )
         return None
 
+    def _defines(self, name: str, path: str, canonical: str, releases: set[int]) -> bool:
+        """Whether `path` is the object `canonical`, in every one of `releases` (DT-CORE-108): pydantic-ai 0.7 moved
+        `Agent.run_sync` to a new `AbstractAgent`, whose own history starts there."""
+        assert self.store is not None
+        spans = self.store.spans(name, path)
+        there = {o for s in spans for o in range(s["first_ordinal"], s["last_ordinal"] + 1)}
+        return releases <= there and any(s["canonical"] == canonical for s in spans)
+
     def _defining_paths(self, name: str, paths: list[str]) -> list[tuple[str, str | None]]:
         """Each path, or for a member a class inherits, the defining class's shortest public path with the same
         object (DT-CORE-28): Django 4.0's removal of `is_ajax` reads `'WSGIRequest' object has no attribute
@@ -3817,6 +3885,7 @@ class DepTime:
         for path in paths:
             spans = self.store.spans(name, path)
             canonical = spans[-1]["canonical"] if spans else None
+            had = {o for s in spans for o in range(s["first_ordinal"], s["last_ordinal"] + 1)}
             owner, _, member = path.rpartition(".")
             defining, _, defined = (canonical or "").rpartition(".")
             cls, sub = defining.rpartition(".")[2], owner.rpartition(".")[2]
@@ -3826,7 +3895,7 @@ class DepTime:
                     p
                     for _, p in self.store.find_by_suffix([name], f"{cls}.{member}")
                     if p.rpartition(".")[0].rpartition(".")[2] == cls
-                    and any(s["canonical"] == canonical for s in self.store.spans(name, p))
+                    and self._defines(name, p, canonical, had)
                 ]
                 best = min(same, key=lambda p: (p.count("."), len(p), p)) if same else None
                 # Not a mixin deeper in the package than the class users import (qdrant-client's

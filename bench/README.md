@@ -175,6 +175,8 @@ much about a small model judging each use itself. See `model-alone/check-upgrade
 2026-11-23), protocol committed first. After DepTime's first run, the same 531 upgrades went to Claude Sonnet 5.5,
 Claude Haiku 5.5 and Qwen3.5 9B alone, and to Haiku and Qwen with DepTime's six tools, one run each, on 2026-11-30.
 Counting "can't tell" as not flagged, DepTime finds 98.8% of the 340 breaks and flags 0.03% of the 7,079 working uses.
+That leaves out four working uses it flagged, whose labels were overturned by hand: with them, 6 of 7,083 (0.08%), the
+README's figure. The models weren't asked about those four, so the chart keeps the 7,079 all of them answered.
 With the tools, Haiku finds 99.7% and flags 0.16%, and Qwen 97.6% and 1.4% (alone, 63.8% and 0.14%, and 44.1% and
 7.4%); Sonnet alone finds 93.2% and flags 0.14%. More than half the breaks are langchain's well-known 1.0 move:
 without langchain, Haiku alone finds 21.2%, Qwen alone 19.9% and Sonnet alone 85.3%, while both models with the tools

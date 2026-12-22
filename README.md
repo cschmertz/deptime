@@ -131,7 +131,7 @@ In plain words: httpx accepted `proxies` up to 0.27.2 and dropped it in 0.28.0, 
 
 Every number here is a **first try**: the test cases and their right answers were collected before DepTime ever saw them.
 
-- **Checking updates:** on the newest test set, it found 336 of 340 breaks in real updates and wrongly flagged 2 of 7,079 uses that still work. For the other 4 breaks it said it couldn't tell rather than guess.
+- **Checking updates:** on the newest test set, it found 336 of 340 breaks in real updates and wrongly flagged 6 of 7,083 uses that still work. For the other 4 breaks it said it couldn't tell rather than guess.
 - **On real pull requests:** of 264 Dependabot and Renovate updates, it failed 17. In 14 of them the update really had removed or changed something the project uses; the other 3 were false alarms ([results](https://github.com/cschmertz/deptime/blob/main/bench/upgrade-check/prs/results-2026-11-16.md)).
 - **Explaining errors:** from 191 real errors, nearly all from GitHub issues, it named the right library, function and release 87% of the time (77% to 92% across six test sets). Claude Sonnet 5.5 and Opus 5.5, answering from memory, got 82% to 84%.
 - **Fixing an update:** with `/deptime:fix-upgrade`, Claude fixed 50 of 58 broken updates it hadn't seen before, against 44 on its own, at about half the cost ([results](https://github.com/cschmertz/deptime/blob/main/bench/agent-fix/qa27/results-2026-11-17.md)). This is the command's third version; the first two didn't clearly beat Claude alone.

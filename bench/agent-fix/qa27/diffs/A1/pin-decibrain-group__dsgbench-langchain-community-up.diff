@@ -100,16 +100,16 @@ index aa5adbd..8c922ae 100644
          self._load_task_prompt()
  
      def init_index(self):
--        pinecone.init(api_key='4dc46cc0-9dda-4049-aeab-cfc2962ae192')
+-        pinecone.init(api_key='REDACTED-PINECONE-KEY')
 -                      # environment=os.environ["MY_PINECONE_ENV"]
-+        pc = pinecone.Pinecone(api_key='4dc46cc0-9dda-4049-aeab-cfc2962ae192')
++        pc = pinecone.Pinecone(api_key='REDACTED-PINECONE-KEY')
          # print(os.environ)
          # self.index = Pinecone.from_existing_index(
          #     index_name='civrealm-mastaba',
-         #     embedding=OpenAIEmbeddings(openai_api_key='sk-sufonZ4mNq9h9SDq7e311aA6C31c40A1BaB5369481D96cFf',openai_proxy='https://api.openai.com',model="text-embedding-ada-002"))
+         #     embedding=OpenAIEmbeddings(openai_api_key='REDACTED-OPENAI-KEY',openai_proxy='https://api.openai.com',model="text-embedding-ada-002"))
 -        self.index=Pinecone(index=pinecone.Index('civrealm-mastaba'),
 +        self.index=Pinecone(index=pc.Index('civrealm-mastaba'),
-                             embedding=OpenAIEmbeddings(openai_api_key='sk-sufonZ4mNq9h9SDq7e311aA6C31c40A1BaB5369481D96cFf',openai_proxy='https://api.openai.com',model="text-embedding-ada-002"),
+                             embedding=OpenAIEmbeddings(openai_api_key='REDACTED-OPENAI-KEY',openai_proxy='https://api.openai.com',model="text-embedding-ada-002"),
                              text_key="text")
  
 diff --git a/agent_manager/agents/civ_agent/workers/mastaba_worker.py b/agent_manager/agents/civ_agent/workers/mastaba_worker.py
@@ -140,7 +140,7 @@ index 0051493..1a5fef7 100644
 +        pc = pinecone.Pinecone(api_key=self.args.agent[0].pinecone_key)
          # self.index = Pinecone.from_existing_index(
          #     index_name='civrealm-mastaba',
-         #     embedding=OpenAIEmbeddings(openai_api_key='sk-sufonZ4mNq9h9SDq7e311aA6C31c40A1BaB5369481D96cFf',openai_proxy='https://api.openai.com',model="text-embedding-ada-002"))
+         #     embedding=OpenAIEmbeddings(openai_api_key='REDACTED-OPENAI-KEY',openai_proxy='https://api.openai.com',model="text-embedding-ada-002"))
 -        self.index = Pinecone(index=pinecone.Index('civrealm-mastaba'),
 +        self.index = Pinecone(index=pc.Index('civrealm-mastaba'),
                                embedding=OpenAIEmbeddings(

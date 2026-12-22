@@ -341,7 +341,7 @@ diff --git a/nl2sql_library/pyproject.toml b/nl2sql_library/pyproject.toml
 index 4f1ab18..f5d8036 100644
 --- a/nl2sql_library/pyproject.toml
 +++ b/nl2sql_library/pyproject.toml
-@@ -6,7 +6,7 @@ authors = ["Madhup Sukoon <29144316+vagrantism@users.noreply.github.com>"]
+@@ -6,7 +6,7 @@ authors = ["Madhup Sukoon <redacted@example.com>"]
  readme = "README.md"
  
  [tool.poetry.dependencies]

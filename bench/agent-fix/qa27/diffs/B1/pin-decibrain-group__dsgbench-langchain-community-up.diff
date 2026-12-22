@@ -63,10 +63,10 @@ index aa5adbd..94c136c 100644
 @@ -56,7 +56,7 @@ class AzureGPTWorker(BaseWorker):
          # self.index = Pinecone.from_existing_index(
          #     index_name='civrealm-mastaba',
-         #     embedding=OpenAIEmbeddings(openai_api_key='sk-sufonZ4mNq9h9SDq7e311aA6C31c40A1BaB5369481D96cFf',openai_proxy='https://api.openai.com',model="text-embedding-ada-002"))
+         #     embedding=OpenAIEmbeddings(openai_api_key='REDACTED-OPENAI-KEY',openai_proxy='https://api.openai.com',model="text-embedding-ada-002"))
 -        self.index=Pinecone(index=pinecone.Index('civrealm-mastaba'),
 +        self.index=PineconeVectorStore(index=pinecone.Index('civrealm-mastaba'),
-                             embedding=OpenAIEmbeddings(openai_api_key='sk-sufonZ4mNq9h9SDq7e311aA6C31c40A1BaB5369481D96cFf',openai_proxy='https://api.openai.com',model="text-embedding-ada-002"),
+                             embedding=OpenAIEmbeddings(openai_api_key='REDACTED-OPENAI-KEY',openai_proxy='https://api.openai.com',model="text-embedding-ada-002"),
                              text_key="text")
  
 diff --git a/agent_manager/agents/civ_agent/workers/mastaba_worker.py b/agent_manager/agents/civ_agent/workers/mastaba_worker.py
@@ -90,7 +90,7 @@ index 0051493..366b726 100644
 @@ -51,7 +51,7 @@ class MastabaWorker(AzureGPTWorker):
          # self.index = Pinecone.from_existing_index(
          #     index_name='civrealm-mastaba',
-         #     embedding=OpenAIEmbeddings(openai_api_key='sk-sufonZ4mNq9h9SDq7e311aA6C31c40A1BaB5369481D96cFf',openai_proxy='https://api.openai.com',model="text-embedding-ada-002"))
+         #     embedding=OpenAIEmbeddings(openai_api_key='REDACTED-OPENAI-KEY',openai_proxy='https://api.openai.com',model="text-embedding-ada-002"))
 -        self.index = Pinecone(index=pinecone.Index('civrealm-mastaba'),
 +        self.index = PineconeVectorStore(index=pinecone.Index('civrealm-mastaba'),
                                embedding=OpenAIEmbeddings(

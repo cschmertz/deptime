@@ -289,7 +289,7 @@ index efee785..af55f04 100644
 --- a/setup.py
 +++ b/setup.py
 @@ -7,6 +7,6 @@ setuptools.setup(
-     author_email="emami.seyedsaman@uam.es, gonzalo.martinez@uam.es",
+     author_email="redacted@example.com, redacted@example.com",
      description="Condensed Gradient Boosting Decision Tree",
      packages=['cgb'],
 -    install_requires=['numpy', 'scikit-learn', 'scipy', 'numbers'],

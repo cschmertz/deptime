@@ -1161,6 +1161,17 @@ class IndexStore:
         """The release's namespace packages (DT-CORE-32); empty in an index from before they were recorded."""
         return set(self._release_json(name, ordinal, "namespaces") or [])
 
+    def has_submodules(self, name: str, module: str, ordinal: int) -> bool:
+        """Whether the release has a public module below `module`, so `module` is a package, not one file."""
+        return (
+            self.conn.execute(
+                "SELECT 1 FROM spans WHERE package = ? AND kind = 'module' AND path > ? AND path < ?"
+                " AND first_ordinal <= ? AND last_ordinal >= ? LIMIT 1",
+                (name, f"{module}.", f"{module}/", ordinal, ordinal),
+            ).fetchone()
+            is not None
+        )
+
     def star_sources(self, name: str, ordinal: int) -> dict[str, list[str]]:
         """The release's public modules that star-import code DepTime didn't read, module -> those modules, in
         order (DT-DATA-56); empty in an index from before they were recorded."""

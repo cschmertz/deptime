@@ -61,6 +61,30 @@ are data: they can grow in any release.)
 
 ## [Unreleased]
 
+Names a release has but the index can't see are no longer reported as gone or as never having existed.
+
+### Changed
+- A name that is bound only while the code runs, or that lives in a module DepTime leaves out of its index, reads
+  `unknown`, with the reason, in every tool. It read `missing`, "never seen in any indexed release", and `check-upgrade`
+  failed on working code: instructor's `from_anthropic` and the other providers' (from 1.15.3), `qdrant_client.grpc`,
+  scikit-learn's `HalvingGridSearchCV`, `dspy.cache`, chromadb 0.5.4 to 0.6's embedding functions, `pydantic.JsonValue`,
+  `aiohttp.test_utils`, folders of `litellm.proxy`, and `openai.chat.completions.create`. The list is in
+  `coverage.toml` (`[[package.unseen]]`) and is read when answering, so it needs no new index (DT-CORE-102).
+- `explain_error` names the package to install when a module now comes from another one, and no longer offers an old
+  release as the fix: `No module named 'langgraph.checkpoint.sqlite'` says to install `langgraph-checkpoint-sqlite`. The
+  finding keeps the release that dropped the module, at `medium` (DT-CORE-102).
+- `symbol_history` reads inherited and re-exported names as `check_symbols` does. `fastapi.FastAPI.mount`, which is
+  starlette's, "may not exist"; now `ever_seen` and `present_in_latest` are true and `note` says where it comes from
+  (DT-CORE-102).
+- `diff_versions` with a class in `used_symbols` leaves out the members the class still inherits from another package, and
+  lists in `unchecked_uses` those a base it can't read may have (starlette 1.7's `TestClient.get`) (DT-CORE-102).
+
+### Fixed
+- `check-upgrade` reports Pillow 10's removal of `ImageFont.LAYOUT_BASIC` and the other old constants. It passed them,
+  because it had never seen them (DT-CORE-102).
+- An error about a plain Python value (`'str' object has no attribute 'decode'`) is no longer answered with an attribute
+  of the same name in an installed library, such as pandas' `Series.str` (DT-CORE-102).
+
 ## [1.4.0] - 2026-12-21
 
 The upgrade check gives better verdicts. It judges each call by itself, passes code that already handles both versions,

@@ -38,6 +38,13 @@
 #                  public member of each class `members_of` names there, after `prefix` (`{class}`: the class's name),
 #                  as a name of the module (DT-DATA-86). Such a name counts as public only where some release of the
 #                  package has it as public API; a `members_of` name, which the module sets on import, wherever served.
+# `[[package.unseen]]` = names a release has that the index can't see (DT-CORE-102), so the tools answer that they
+#                  can't tell, not that the name is gone or was never there: each dotted path in `names`, and any path
+#                  below it, in the releases `versions` holds (all of them without it), wherever the index has no row
+#                  for the path. `why`, a clause, says what hides it. With `install` in its place, the package itself
+#                  doesn't have the name there and that distribution, which installs into the same import package,
+#                  does. Check each range in the wheels on both sides of it. Read only when answering: a change here
+#                  needs a release, not an index build, and a name that really went must not be listed.
 
 [policy]
 # For every minor series (X.Y) that has a release on/after `since`, index every release: a patch-level break
@@ -111,6 +118,42 @@ tier = "A"
 name = "langgraph"
 import_names = ["langgraph"]
 tier = "A"
+# langgraph 0.2.0 moved its checkpointers, and 0.3.0 its prebuilt agents, to distributions of their own.
+[[package.unseen]]
+names = ["langgraph.checkpoint.sqlite", "langgraph.store.sqlite", "langgraph.cache.sqlite"]
+versions = ">=0.2"
+install = "langgraph-checkpoint-sqlite"
+
+[[package.unseen]]
+names = ["langgraph.checkpoint.postgres", "langgraph.store.postgres"]
+versions = ">=0.2"
+install = "langgraph-checkpoint-postgres"
+
+[[package.unseen]]
+names = ["langgraph.checkpoint.redis", "langgraph.store.redis"]
+versions = ">=0.2"
+install = "langgraph-checkpoint-redis"
+
+[[package.unseen]]
+names = ["langgraph.checkpoint.mongodb"]
+versions = ">=0.2"
+install = "langgraph-checkpoint-mongodb"
+
+[[package.unseen]]
+names = ["langgraph.checkpoint.base", "langgraph.checkpoint.memory", "langgraph.checkpoint.serde", "langgraph.cache.base", "langgraph.cache.memory"]
+versions = ">=0.2"
+install = "langgraph-checkpoint"
+
+# langgraph 0.2.7 to 0.2.28 had a `store` of its own.
+[[package.unseen]]
+names = ["langgraph.store.base", "langgraph.store.memory"]
+versions = ">=0.2.29"
+install = "langgraph-checkpoint"
+
+[[package.unseen]]
+names = ["langgraph.prebuilt"]
+versions = ">=0.3"
+install = "langgraph-prebuilt"
 
 [[package]]
 name = "llama-index-core"
@@ -158,6 +201,10 @@ file = "pydantic/_migration.py"
 when = '(?m)^REDIRECT_TO_V1\b'
 table = "pydantic/_migration.py:REDIRECT_TO_V1"
 message = "`{key}` has been removed. We are importing from `{value}` instead."
+[[package.unseen]]
+names = ["pydantic.JsonValue"]
+versions = ">=2.5"
+why = "pydantic's `__getattr__` serves it from `pydantic.types.JsonValue`"
 
 [[package]]
 name = "pydantic-settings"
@@ -188,11 +235,39 @@ tier = "A"
 name = "dspy"
 import_names = ["dspy"]
 tier = "A"
+[[package.unseen]]
+names = ["dspy.cache"]
+versions = ">=3.4"
+why = "dspy's `__getattr__` makes it when it is first read"
 
 [[package]]
 name = "instructor"
 import_names = ["instructor"]
 tier = "A"
+# Bound while the module runs, by `_add_optional_export`. `from_openai`, `from_litellm` and the others served without
+# that check are in the index: a release without one of those really lacks it.
+[[package.unseen]]
+names = [
+    "instructor.from_anthropic",
+    "instructor.from_bedrock",
+    "instructor.from_cerebras",
+    "instructor.from_cohere",
+    "instructor.from_fireworks",
+    "instructor.from_gemini",
+    "instructor.from_genai",
+    "instructor.from_groq",
+    "instructor.from_mistral",
+    "instructor.from_perplexity",
+    "instructor.from_writer",
+    "instructor.from_xai",
+]
+versions = ">=1.15.3"
+why = "instructor offers it only when that provider's own Python package is installed"
+
+[[package.unseen]]
+names = ["instructor.from_azure"]
+versions = ">=1.18"
+why = "instructor offers it only when the `openai` package is installed"
 
 [[package]]
 name = "transformers"
@@ -299,11 +374,20 @@ message = "`{kwarg}` is ignored: `@validate_hf_hub_args` drops it with a warning
 name = "chromadb"
 import_names = ["chromadb"]
 tier = "A"
+# Part of DT-DATA-51: each embedding function is still in the index at the module that defines it.
+[[package.unseen]]
+names = ["chromadb.utils.embedding_functions"]
+versions = ">=0.5.4,<1.0"
+why = "it copies in every embedding function of its submodules when it is imported"
 
 [[package]]
 name = "qdrant-client"
 import_names = ["qdrant_client"]
 tier = "A"
+[[package.unseen]]
+names = ["qdrant_client.grpc"]
+versions = ">=1.16"
+why = "it star-imports modules whose classes protobuf makes from a descriptor when they are imported"
 
 [[package]]
 name = "pinecone"
@@ -391,6 +475,35 @@ when = 'setattr\(module, (?:"DDPF_" \+ |f"DDPF_\{)item\d?\.name'
 modules = ["PIL.DdsImagePlugin"]
 members_of = ["DDSD", "DDSCAPS", "DDSCAPS2", "DDPF"]
 prefix = "{class}_"
+# The constants Pillow 9 kept, with a warning, for the enums that replaced them; 10.0 removed them.
+[[package.unseen]]
+names = [
+    "PIL.ImageFont.LAYOUT_BASIC",
+    "PIL.ImageFont.LAYOUT_RAQM",
+    "PIL.ImageCms.INTENT_PERCEPTUAL",
+    "PIL.ImageCms.INTENT_RELATIVE_COLORIMETRIC",
+    "PIL.ImageCms.INTENT_SATURATION",
+    "PIL.ImageCms.INTENT_ABSOLUTE_COLORIMETRIC",
+    "PIL.ImageCms.DIRECTION_INPUT",
+    "PIL.ImageCms.DIRECTION_OUTPUT",
+    "PIL.ImageCms.DIRECTION_PROOF",
+    "PIL.PngImagePlugin.APNG_DISPOSE_OP_NONE",
+    "PIL.PngImagePlugin.APNG_DISPOSE_OP_BACKGROUND",
+    "PIL.PngImagePlugin.APNG_DISPOSE_OP_PREVIOUS",
+    "PIL.PngImagePlugin.APNG_BLEND_OP_SOURCE",
+    "PIL.PngImagePlugin.APNG_BLEND_OP_OVER",
+    "PIL.BlpImagePlugin.BLP_FORMAT_JPEG",
+    "PIL.BlpImagePlugin.BLP_ENCODING_UNCOMPRESSED",
+    "PIL.BlpImagePlugin.BLP_ENCODING_DXT",
+    "PIL.BlpImagePlugin.BLP_ENCODING_UNCOMPRESSED_RAW_BGRA",
+    "PIL.BlpImagePlugin.BLP_ALPHA_ENCODING_DXT1",
+    "PIL.BlpImagePlugin.BLP_ALPHA_ENCODING_DXT3",
+    "PIL.BlpImagePlugin.BLP_ALPHA_ENCODING_DXT5",
+    "PIL.FtexImagePlugin.FORMAT_DXT1",
+    "PIL.FtexImagePlugin.FORMAT_UNCOMPRESSED",
+]
+versions = "<10"
+why = "the module's `__getattr__` serves it, with a deprecation warning"
 
 [[package]]
 name = "pypdf"
@@ -410,6 +523,13 @@ tier = "B"
 name = "scikit-learn"
 import_names = ["sklearn"]
 tier = "B"
+[[package.unseen]]
+names = ["sklearn.model_selection.HalvingGridSearchCV", "sklearn.model_selection.HalvingRandomSearchCV"]
+why = "it is there only once the code has imported `sklearn.experimental.enable_halving_search_cv`"
+
+[[package.unseen]]
+names = ["sklearn.impute.IterativeImputer"]
+why = "it is there only once the code has imported `sklearn.experimental.enable_iterative_imputer`"
 
 [[package]]
 name = "matplotlib"

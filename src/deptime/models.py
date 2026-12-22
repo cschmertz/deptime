@@ -127,7 +127,9 @@ class SymbolHistory(BaseModel):
         description="False when the package is not in DepTime's coverage; see the `coverage` tool."
     )
     ever_seen: bool = Field(
-        default=False, description="False means no indexed version ever exposed this public path."
+        default=False,
+        description="False means no indexed version ever exposed this public path, unless `note` says the index can't"
+        " tell. True without `first_seen`: another package provides it, and `note` says which.",
     )
     first_seen: str | None = None
     last_seen: str | None = None
@@ -165,8 +167,8 @@ class SymbolCheck(BaseModel):
     path: str
     status: Literal["present", "missing", "not_indexed", "unknown"] = Field(
         description="unknown: the index can't tell, and `hint` says why: the path goes through an object whose"
-        " attributes are made at runtime (`pytest.mark`, `django.conf.settings`), or into a distribution DepTime"
-        " doesn't index."
+        " attributes are made at runtime (`pytest.mark`, `django.conf.settings`) or into a distribution DepTime"
+        " doesn't index, or the name is bound only while the code runs (instructor's `from_anthropic`)."
     )
     rejected_kwargs: list[str] = Field(default_factory=list)
     unchecked_kwargs: list[str] = Field(

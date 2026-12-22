@@ -6,12 +6,13 @@ import os
 import re
 import tomllib
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date
 from importlib import resources
 from pathlib import Path
 
 from packaging.requirements import Requirement
+from packaging.specifiers import SpecifierSet
 from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion
 
@@ -260,6 +261,37 @@ class DroppedKwargsRule:
 
 
 @dataclass(frozen=True)
+class UnseenRule:
+    """Names a release has that the index can't see, read when answering, not when building it (DT-CORE-102).
+
+    Each of `names` is a dotted path the package has in the releases `versions` holds (every release without it), by
+    its source: a name bound while the code runs, a module extraction leaves out. The index has no row for it, which
+    is not the same as the name being gone. A path below one can't be told either way. `why` says, as a clause, what
+    hides them. Where the index does have a row for the name, the row answers.
+
+    With `install`, the package itself doesn't have them in those releases: the distribution `install` puts them
+    under the package's import name (`langgraph.checkpoint.sqlite` is langgraph-checkpoint-sqlite's)."""
+
+    names: tuple[str, ...]
+    why: str = ""
+    versions: SpecifierSet = field(default_factory=SpecifierSet)
+    install: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.names or not all(re.fullmatch(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+", n) for n in self.names):
+            raise ValueError(f"unseen rule's `names` are dotted paths: {self}")
+        if bool(self.why) == bool(self.install):
+            raise ValueError(f"unseen rule needs `why`, or the distribution to `install`: {self}")
+
+    def covers(self, version: str) -> bool:
+        return self.versions.contains(version, prereleases=True)
+
+    def listed(self, path: str) -> str | None:
+        """The longest of `names` that is `path` or that `path` is below."""
+        return max((n for n in self.names if path == n or path.startswith(n + ".")), key=len, default=None)
+
+
+@dataclass(frozen=True)
 class PackageSpec:
     name: str  # canonical PEP 503 name
     import_names: tuple[str, ...]
@@ -291,6 +323,14 @@ class PackageSpec:
     # Keywords a decorator takes and drops with a warning, though the function it wraps doesn't name them
     # (DT-DATA-106): huggingface_hub 1.0's `@validate_hf_hub_args` drops `proxies` from `hf_hub_download(...)`.
     dropped_kwargs: tuple[DroppedKwargsRule, ...] = ()
+    # Names releases have that the index can't see (DT-CORE-102). Used only to answer: not part of a snapshot or of an
+    # assembly fingerprint, so a change here rebuilds nothing.
+    unseen: tuple[UnseenRule, ...] = ()
+
+    def unseen_name(self, path: str, version: str) -> tuple[str, UnseenRule] | None:
+        """The listed name `path` is, or is below, at `version`, with its rule: the longest one."""
+        found = [(name, r) for r in self.unseen if (name := r.listed(path)) and r.covers(version)]
+        return max(found, key=lambda pair: len(pair[0]), default=None)
 
     def alias_version(self, installed: dict[str, str]) -> tuple[str, str] | None:
         """(distribution, version) of the first `installed_as` entry that `installed` lists in its range."""
@@ -390,6 +430,10 @@ def load_coverage(path: Path | None = None) -> Coverage:
                     **{k: tuple(v) if k in ("kwargs", "functions") else v for k, v in r.items()}
                 )
                 for r in p.get("dropped_kwargs", ())
+            ),
+            unseen=tuple(
+                UnseenRule(names=tuple(r.pop("names", ())), versions=SpecifierSet(r.pop("versions", "")), **r)
+                for r in map(dict, p.get("unseen", ()))
             ),
         )
         for p in raw.get("package", [])

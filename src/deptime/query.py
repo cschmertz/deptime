@@ -5,14 +5,17 @@ Deterministic and LLM-free (ADR 0006): every answer is derived from the index an
 
 from __future__ import annotations
 
+import builtins
 import importlib
 import json
 import re
 import sqlite3
 import sys
 import threading
+import types
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
@@ -41,7 +44,7 @@ from deptime.ingest.replacements import (
     moved_to_package,
     same_class,
 )
-from deptime.ingest.snapshot import UNION
+from deptime.ingest.snapshot import UNION, _is_test_name
 from deptime.models import (
     CheckSymbolsResult,
     Confidence,
@@ -289,12 +292,38 @@ def _stdlib_member(base: str, name: str) -> bool | stdlib.StdlibMember | None:
     return any(name in vars(k) for k in obj.__mro__) or hasattr(obj, name)
 
 
+# The types an error names that are Python's own, not a library's class: `'str' object has no attribute ...`.
+_PYTHON_TYPES = {
+    t.__name__
+    for t in (*vars(builtins).values(), *vars(types).values())
+    if isinstance(t, type) and not issubclass(t, BaseException)
+}
+
+
+@dataclass(frozen=True)
+class _Unread:
+    """Why the index has no row for a name the release may well have (DT-CORE-102)."""
+
+    hint: str  # a clause, for check_symbols
+    at: str  # the module or name the reason is about
+    exact: bool = False  # the release has this very name, by its source
+    companion: str | None = None  # another distribution installs it: a sentence on what to install
+
+
 def _event_key(row: Mapping) -> tuple:
     return (row["path"], row["ordinal"], row["kind"], row["detail"])
 
 
 def _and(items: list[str], word: str = "and") -> str:
     return items[0] if len(items) == 1 else f"{', '.join(items[:-1])} {word} {items[-1]}"
+
+
+def _removals(at: list[str], exact: bool) -> str:
+    """The start of a note on `removed` events left out: for the names `at`, or for what is under them."""
+    shown = [*at[:3], f"{len(at) - 3} more"] if len(at) > 4 else at
+    if not exact:
+        return f"Removals under {_and(shown)} aren't"
+    return f"The removal of {shown[0]} isn't" if len(at) == 1 else f"The removals of {_and(shown)} aren't"
 
 
 def _call_notation(queries: list[SymbolQuery]) -> tuple[list[SymbolQuery], str | None]:
@@ -699,6 +728,10 @@ class DepTime:
     def _version(self, name: str, ordinal: int | None) -> str | None:
         return None if ordinal is None or self.store is None else self.store.version_at(name, ordinal)
 
+    def _release_at(self, name: str, ordinal: int) -> sqlite3.Row:
+        assert self.store is not None
+        return self.store.release(name, self.store.version_at(name, ordinal))
+
     def _event(self, name: str, row: sqlite3.Row, affects: list[str] | None = None) -> HistoryEvent:
         return HistoryEvent(
             path=row["path"],
@@ -846,7 +879,40 @@ class DepTime:
         internal = self.store.internal_spans(name, full)
         if internal:
             return self._internal_history(name, full, spans, internal, latest)
+        # A name with no row at the newest release may still be there (DT-CORE-102): FastAPI's `mount` is starlette's.
+        now = (
+            None
+            if spans and spans[-1]["last_ordinal"] == latest["ordinal"]
+            else self._unseen(name, spec, SymbolQuery(path=full), full, latest, 0)
+        )
         if not spans:
+            if runs := self._unlisted_runs(name, spec, full):
+                last = self._version(name, runs[-1]["last_ordinal"])
+                return SymbolHistory(
+                    package=name,
+                    path=full,
+                    indexed=True,
+                    ever_seen=True,
+                    first_seen=self._version(name, runs[0]["first_ordinal"]),
+                    last_seen=last,
+                    latest_indexed_version=latest["version"],
+                    present_in_latest=runs[-1]["last_ordinal"] == latest["ordinal"],
+                    note=f"By its source, {name} has {full} in these releases, but the index can't see it:"
+                    f" {spec.unseen_name(full, last)[1].why}.",
+                )
+            if now is not None and now.status != "missing":
+                present = now.status == "present"
+                return SymbolHistory(
+                    package=name,
+                    path=full,
+                    indexed=True,
+                    ever_seen=present,
+                    latest_indexed_version=latest["version"],
+                    present_in_latest=present,
+                    note=f"{name} doesn't define {full} itself, but {latest['version']} has it: {now.hint}."
+                    if present
+                    else f"The index can't tell whether {name} {latest['version']} has {full}: {now.hint}.",
+                )
             return SymbolHistory(
                 package=name,
                 path=full,
@@ -875,6 +941,11 @@ class DepTime:
         stand_in = self._stand_in_note(
             name, [first_seen, last_seen, *(v for e in events for v in (e.version, e.prev_version))]
         )
+        after = None
+        if now is not None and now.status == "present":
+            after = f"{name} {latest['version']} still has it: {now.hint}."
+        elif now is not None and now.status == "unknown":
+            after = f"After {last_seen} the index can't tell whether {name} has it: {now.hint}."
         return SymbolHistory(
             package=name,
             path=full,
@@ -883,12 +954,13 @@ class DepTime:
             first_seen=first_seen,
             last_seen=last_seen,
             latest_indexed_version=latest["version"],
-            present_in_latest=last_ordinal == latest["ordinal"],
+            present_in_latest=last_ordinal == latest["ordinal"]
+            or (now is not None and now.status == "present"),
             signature_at_last_seen=_params(spans[-1]["params"]),
             events=events,
             replacements=replacements,
             suppressed=hidden,
-            note=" ".join(n for n in (project.note(hidden, "event"), stand_in) if n) or None,
+            note=" ".join(n for n in (project.note(hidden, "event"), stand_in, after) if n) or None,
         )
 
     def _internal_history(
@@ -961,19 +1033,25 @@ class DepTime:
         install the module. None (so `missing`) when the prefix's own names settle it, or when the prefix is a
         function and the path's own history ended before this release (DT-CORE-60: fastmcp 3's `prompts.prompt`). Not
         for a name a module `__getattr__` serves or an alias: the object behind it may still have the member
-        (langchain 0.3's lazily served `chains.LLMChain` keeps `from_string`)."""
+        (langchain 0.3's lazily served `chains.LLMChain` keeps `from_string`). Before any of these, a name the index
+        is known not to see (`_unread`). A prefix that isn't public API counts when it's an object (DT-CORE-102:
+        `openai.chat` is the module-level client's); a private module or class lists its names as a public one does."""
         assert self.store is not None
         parts = full.split(".")
         for k in range(len(parts) - 1, 0, -1):
             prefix = ".".join(parts[:k])
             span = self.store.span_at(name, prefix, row["ordinal"])
             if span is None:
-                continue
+                span = self.store.internal_span_at(name, prefix, row["ordinal"])
+                if span is None or span["kind"] in ("module", "class"):
+                    continue
             rest = ".".join(parts[k:])
             if span["kind"] in ("module", "class") and (
                 dunder := self._dunder(name, full, prefix, span["kind"], rest)
             ):
                 return dunder
+            if (unread := self._unread(name, spec, row, full, (prefix, span))) is not None:
+                return SymbolCheck(path=full, status="unknown", hint=unread.hint)
             if span["kind"] == "module" and span["canonical"] != prefix and depth < 2:
                 # A module imported into another (`matplotlib.pyplot.cm` is `matplotlib.cm`): its names are the
                 # module's own, which the index lists at the module's path.
@@ -1000,12 +1078,6 @@ class DepTime:
                 and (starred := self._starred(name, row, q, full, prefix, sources, depth)) is not None
             ):
                 return starred
-            if (
-                span["kind"] == "module"
-                and prefix in self.store.namespaces(name, row["ordinal"])
-                and (shared := self._namespace(name, row, full, prefix)) is not None
-            ):
-                return shared
             if span["kind"] in ("module", "class"):
                 return None
             if span["kind"] == UNION:
@@ -1031,6 +1103,130 @@ class DepTime:
                 " (often made at runtime)",
             )
         return None
+
+    def _unread(
+        self,
+        name: str,
+        spec: PackageSpec,
+        row: sqlite3.Row,
+        full: str,
+        nearest: tuple[str, sqlite3.Row] | None = None,
+    ) -> _Unread | None:
+        """`_hidden` at the release, unless the index saw the package drop the name while it could still see it: then
+        it really went. langgraph dropped `prebuilt.create_agent_executor` long before 0.3 moved `langgraph.prebuilt`
+        to a distribution of its own."""
+        assert self.store is not None
+        unread = self._hidden(name, spec, row, full, nearest)
+        if unread is None:
+            return None
+        rows = [*self.store.spans(name, full), *self.store.internal_spans(name, full)]
+        past = [s["last_ordinal"] for s in rows if s["last_ordinal"] < row["ordinal"]]
+        if past and self._hidden(name, spec, self._release_at(name, max(past) + 1), full) is None:
+            return None
+        return unread
+
+    def _hidden(
+        self,
+        name: str,
+        spec: PackageSpec,
+        row: sqlite3.Row,
+        full: str,
+        nearest: tuple[str, sqlite3.Row] | None = None,
+    ) -> _Unread | None:
+        """Why a path with no row at the release may be there all the same (DT-CORE-102), or None:
+        - coverage.toml lists it (or a module above it) as a name the index can't see at this release, or as another
+          distribution's (`[[package.unseen]]`), unless the index has something nearer the path to read;
+        - extraction skips it: a module named like a test (aiohttp's `test_utils`), or a folder without an
+          `__init__.py` under a `namespace_skip` module (litellm's proxy), if no release has a row for it;
+        - it is under a namespace package that another distribution installs modules into (`_namespace`)."""
+        assert self.store is not None
+        parts = full.split(".")
+        if nearest is None:
+            nearest = next(
+                (
+                    (prefix, span)
+                    for k in range(len(parts) - 1, 0, -1)
+                    if (span := self.store.span_at(name, prefix := ".".join(parts[:k]), row["ordinal"]))
+                ),
+                None,
+            )
+            if nearest is None:
+                return None
+        prefix, span = nearest
+        version = row["version"]
+        listed = spec.unseen_name(full, version)
+        if listed is not None and len(listed[0]) >= len(prefix):
+            at, rule = listed
+            if rule.install:
+                return _Unread(
+                    f"`{rule.install}` installs `{at}`, a separate distribution; {name} {version} itself doesn't"
+                    " have it",
+                    at,
+                    companion=f"`{at}` comes from a separate distribution: install `{rule.install}`.",
+                )
+            if at == full:
+                return _Unread(
+                    f"the index can't see it at {version}, which doesn't mean it's gone: {rule.why}", at, True
+                )
+            return _Unread(f"the index can't see what `{at}` has at {version}: {rule.why}", at)
+        if span["kind"] != "module":
+            return None
+        child = f"{prefix}.{parts[prefix.count('.') + 1]}"
+        if not self.store.spans(name, child) and not self.store.internal_spans(name, child):
+            if _is_test_name(child.rpartition(".")[2]):
+                return _Unread(
+                    f"DepTime doesn't index modules named like tests, such as `{child}`",
+                    child,
+                )
+            if any(
+                child == skip
+                or prefix == skip
+                or (prefix.startswith(skip + ".") and self.store.has_submodules(name, prefix, row["ordinal"]))
+                for skip in spec.namespace_skip
+            ):
+                return _Unread(
+                    f"DepTime leaves some of {name}'s folders out of its index, and `{child}` may be one",
+                    child,
+                )
+        if prefix in self.store.namespaces(name, row["ordinal"]):
+            shared = self._namespace(name, row, full, prefix)
+            if shared is not None:
+                return _Unread(
+                    shared,
+                    child,
+                    companion=f"It may come from a separate distribution: {shared}. Check that they are installed,"
+                    " in versions that go together.",
+                )
+        return None
+
+    def _unlisted_runs(self, name: str, spec: PackageSpec, path: str) -> list[dict]:
+        """The releases that have `path` itself though the index has no row for it (coverage.toml's
+        `[[package.unseen]]`), as rows shaped like the index's, one for each run of releases."""
+        assert self.store is not None
+        if not any(path in rule.names and not rule.install for rule in spec.unseen):
+            return []
+        runs: list[dict] = []
+        for r in self.store.releases(name):
+            listed = spec.unseen_name(path, r["version"])
+            if listed is None or listed[0] != path or listed[1].install:
+                continue
+            if self.store.span_at(name, path, r["ordinal"]) is not None:
+                continue
+            if runs and runs[-1]["last_ordinal"] == r["ordinal"] - 1:
+                runs[-1]["last_ordinal"] = r["ordinal"]
+                continue
+            runs.append(
+                {
+                    "path": path,
+                    "first_ordinal": r["ordinal"],
+                    "last_ordinal": r["ordinal"],
+                    "kind": "attribute",
+                    "canonical": path,
+                    "params": None,
+                    "deprecated": None,
+                }
+            )
+        return runs
 
     def _dunder(self, name: str, full: str, prefix: str, kind: str, rest: str) -> SymbolCheck | None:
         """A dunder name under a module or class that the index doesn't record (DT-CORE-38): one every module or class
@@ -1068,6 +1264,7 @@ class DepTime:
         cls: str,
         rest: str,
         depth: int,
+        only: set[str] | None = None,
     ) -> SymbolCheck | None:
         """A name a class lacks, looked up in its bases from outside the package (DT-CORE-32): `fastapi.FastAPI.mount`
         is starlette's `Starlette.mount`, checked in starlette at the newest release fastapi's requirement allows; a
@@ -1075,9 +1272,10 @@ class DepTime:
         such base, or every base that DepTime can read lacks the name; `unknown` when a base it can't read might
         have it, or a standard base has it on some Python versions only (DT-CORE-92). Also `unknown` when the class
         takes names from somewhere in its own package the index couldn't read (DT-DATA-103): a base that is a call's
-        result or a name served at runtime, or a metaclass that makes names when the class is created."""
+        result or a name served at runtime, or a metaclass that makes names when the class is created. With `only`,
+        the bases not in it are left out."""
         assert self.store is not None
-        bases = self.store.external_bases(name, cls, row["ordinal"])
+        bases = [b for b in self.store.external_bases(name, cls, row["ordinal"]) if only is None or b in only]
         unread: list[str] = []
         own: list[str] = []
         sometimes: tuple[str, stdlib.StdlibMember] | None = None
@@ -1176,11 +1374,12 @@ class DepTime:
                 unknown = got
         return unknown
 
-    def _namespace(self, name: str, row: sqlite3.Row, full: str, prefix: str) -> SymbolCheck | None:
+    def _namespace(self, name: str, row: sqlite3.Row, full: str, prefix: str) -> str | None:
         """A path missing directly under a namespace package (DT-CORE-32), when the release requires a distribution
         named after the same root, which may install it: langgraph requires langgraph-checkpoint, which installs
         `langgraph.checkpoint` and `langgraph.store`. None otherwise: mistralai 2.0's root is a namespace package
-        too, but nothing it requires installs into it, and `mistralai.Mistral` really went."""
+        too, but nothing it requires installs into it, and `mistralai.Mistral` really went. The answer is a clause
+        saying so."""
         assert self.store is not None
         root = prefix.split(".")[0].replace("_", "-")
         siblings = sorted(
@@ -1188,11 +1387,9 @@ class DepTime:
         )
         if not siblings:
             return None
-        return SymbolCheck(
-            path=full,
-            status="unknown",
-            hint=f"{prefix} is a namespace package, and {name} {row['version']} requires {_and(siblings)}, which can"
-            f" install modules into it; {name} itself doesn't have this one",
+        return (
+            f"{prefix} is a namespace package, and {name} {row['version']} requires {_and(siblings)}, which can"
+            f" install modules into it; {name} itself doesn't have this one"
         )
 
     def _outside(self, name: str, spec: PackageSpec, span: sqlite3.Row, ordinal: int) -> str | None:
@@ -1405,6 +1602,10 @@ class DepTime:
                 )
                 if spans:
                     seen = f"seen in {self._version(name, spans[0]['first_ordinal'])}..{self._version(name, max(s['last_ordinal'] for s in spans))}"
+                elif runs := self._unlisted_runs(name, spec, full):
+                    has = f"{self._version(name, runs[0]['first_ordinal'])}..{self._version(name, runs[-1]['last_ordinal'])}"
+                    why = spec.unseen_name(full, self._version(name, runs[-1]["last_ordinal"]))
+                    seen = f"in {has} only, where the index can't see it: {why[1].why}"
                 else:
                     seen = "never seen in any indexed release"
                 repl = [
@@ -1667,11 +1868,14 @@ class DepTime:
                     key=lambda r: (SEVERITY.get(r["kind"], 99), r["path"], r["ordinal"], r["kind"]),
                 )
                 total += len(extra)
-            kept = [r for r in rows if not self._still_inherited(name, r, set(used))]
+        maybe: dict[str, str] = {}
+        if used:
+            kept = [r for r in rows if not self._still_inherited(name, r, hi, used, maybe)]
             total -= len(rows) - len(kept)
             rows = kept
-        filled: dict[str, str] = {}
-        kept = [r for r in rows if not self._namespace_filled(name, r, hi, filled)]
+        filled: dict[str, _Unread] = {}
+        spaces, there = self.store.namespaces(name, hi["ordinal"]), {}
+        kept = [r for r in rows if not self._namespace_filled(name, r, hi, spaces, there, filled)]
         total -= len(rows) - len(kept)
         rows = kept
         built = [self._event(name, r, affects.get(_event_key(r))) for r in rows]
@@ -1684,8 +1888,17 @@ class DepTime:
         unchecked = self._unchecked_uses(
             name, spec, used, lo, hi, {u.path for u in unseen} | {p for e in built for p in e.affects}, checks
         )
+        # A used class's own members that went, which a base the index can't read may still have (DT-CORE-102).
+        unchecked += [
+            UncheckedUse(path=path, unknown_in=[hi["version"]], hint=hint)
+            for path, hint in maybe.items()
+            if path not in {u.path for u in unchecked}
+        ]
         deprecated_uses = self._deprecated_uses(name, used, hi, checks)
         events = self._close_deprecations(name, events, hi, set(used))
+        hidden_by: dict[tuple[bool, str], list[str]] = defaultdict(list)
+        for at, unread in sorted(filled.items()):
+            hidden_by[unread.exact, unread.hint].append(at)
         notes = [
             None
             if lo["version"] == from_version or DATE_RE.match(from_version)
@@ -1696,9 +1909,9 @@ class DepTime:
             _never_seen_note(name, never_seen, lo["version"], hi["version"]),
             _unchecked_note(name, unchecked, lo["version"], hi["version"]),
             *(
-                f"Removals under {module} aren't listed: {why}, so the import may still work; check_symbols"
-                " answers `unknown` there."
-                for module, why in sorted(filled.items())
+                f"{_removals(at, exact)} listed: {why}, so the import may still work; check_symbols answers"
+                " `unknown` there."
+                for (exact, why), at in sorted(hidden_by.items())
             ),
         ]
         return DiffResult(
@@ -1839,54 +2052,89 @@ class DepTime:
                 out.append(NeverSeenUse(path=path, missing_in=missing))
         return out
 
-    def _namespace_filled(self, name: str, row: Mapping, hi: sqlite3.Row, filled: dict[str, str]) -> bool:
-        """A `removed` event under a module directly in a namespace package that the `to` release no longer has,
-        when that release requires a distribution that can install modules into the namespace (DT-CORE-41), as
-        check_symbols reads it: langgraph 0.3.1 moved `langgraph.prebuilt` to langgraph-prebuilt, which langgraph
-        requires and which installs it into `langgraph`. Records the module and the reason in `filled`."""
+    def _namespace_filled(
+        self,
+        name: str,
+        row: Mapping,
+        hi: sqlite3.Row,
+        spaces: set[str],
+        there: dict[str, bool],
+        filled: dict[str, _Unread],
+    ) -> bool:
+        """A `removed` event for a name the release that dropped it, and the `to` release, may both still have, as
+        check_symbols reads them (`_unread`): langgraph 0.3.1 moved `langgraph.prebuilt` to langgraph-prebuilt, which
+        langgraph requires and which installs it into `langgraph` (DT-CORE-41); instructor 1.15.3 took to binding
+        `from_anthropic` at run time (DT-CORE-102). Records what the reason is about, and the reason, in `filled`.
+        `spaces` are the `to` release's namespace packages, and `there` remembers which modules it has."""
         assert self.store is not None
         if row["kind"] != "removed":
             return False
-        namespaces = self.store.namespaces(name, hi["ordinal"])
-        parts = row["path"].split(".")
-        module = next(
-            (".".join(parts[: k + 1]) for k in range(1, len(parts)) if ".".join(parts[:k]) in namespaces),
-            None,
-        )
-        if module is None:
+        spec, path = self._spec(name), row["path"]
+        if spec.unseen_name(path, hi["version"]) is None:
+            # Else only a module directly in a namespace package can have moved out, and only if it's gone.
+            if not spaces:
+                return False
+            parts = path.split(".")
+            at = next((k for k in range(1, len(parts)) if ".".join(parts[:k]) in spaces), None)
+            if at is None:
+                return False
+            module = ".".join(parts[: at + 1])
+            if module not in there:
+                there[module] = self.store.span_at(name, module, hi["ordinal"]) is not None
+            if there[module]:
+                return False
+        if self.store.span_at(name, path, hi["ordinal"]) is not None:
             return False
-        if module not in filled:
-            if self.store.span_at(name, module, hi["ordinal"]) is not None:
-                return False
-            shared = self._namespace(name, hi, module, module.rpartition(".")[0])
-            if shared is None:
-                return False
-            filled[module] = shared.hint or ""
+        if self._unread(name, spec, self._release_at(name, row["ordinal"]), path) is None:
+            return False
+        unread = self._unread(name, spec, hi, path)
+        if unread is None:
+            return False
+        filled.setdefault(unread.at, unread)
         return True
 
-    def _still_inherited(self, name: str, row: Mapping, used: set[str]) -> bool:
-        """A used class member's `removed` event where the class still has the name through a base from another
-        distribution (DT-CORE-32): sqlmodel 0.0.12 dropped its own `Session.get`, and sqlalchemy's stays."""
+    def _still_inherited(
+        self, name: str, row: Mapping, hi: sqlite3.Row, used: list[str], maybe: dict[str, str]
+    ) -> bool:
+        """A used class member's `removed` event, or one of a used class's members (DT-CORE-102), where the class
+        still has the name through a base from another distribution (DT-CORE-32): sqlmodel 0.0.12 dropped its own
+        `Session.get`, and sqlalchemy's stays. Where a base the index can't read may have it, as httpx's `Client` has
+        what starlette 1.7's `TestClient` dropped, the event goes too, and `maybe` gets the reason: only for a base the
+        class had before. A class rewritten on another one lost its old members (llama-index-core 0.13's `ReActAgent`,
+        now a `workflows.Workflow`, has no `from_tools`). Nor where the `to` release lacks the name after all."""
         assert self.store is not None
-        if row["kind"] != "removed" or row["path"] not in used:
+        path = row["path"]
+        if row["kind"] != "removed" or not any(path == u or path.startswith(u + ".") for u in used):
             return False
-        parent, _, leaf = row["path"].rpartition(".")
+        parent, _, leaf = path.rpartition(".")
         cls = self.store.span_at(name, parent, row["ordinal"])
         if cls is None or cls["kind"] != "class":
             return False
-        release = self.store.releases(name)[row["ordinal"]]
-        got = self._inherited(
-            name,
-            self._spec(name),
-            release,
-            SymbolQuery(path=row["path"]),
-            row["path"],
-            parent,
-            cls["canonical"],
-            leaf,
-            0,
-        )
-        return got is not None and got.status == "present"
+        if not self.store.external_bases(name, cls["canonical"], row["ordinal"]):
+            return False
+        spec, query = self._spec(name), SymbolQuery(path=path)
+
+        release = self._release_at(name, row["ordinal"])
+
+        def inherited(only: set[str] | None = None) -> SymbolCheck | None:
+            return self._inherited(name, spec, release, query, path, parent, cls["canonical"], leaf, 0, only)
+
+        got = inherited()
+        if got is None or got.status == "missing":
+            return False
+        if self.store.span_at(name, path, hi["ordinal"]) is None:
+            now = self._unseen(name, spec, query, path, hi, 0)
+            if now is None or now.status == "missing":
+                return False
+        if got.status == "present":
+            return True
+        prev = row["prev_ordinal"]
+        before = self.store.span_at(name, parent, prev) if prev is not None else None
+        had = set(self.store.external_bases(name, before["canonical"], prev)) if before else set()
+        if (got := inherited(had)) is None or got.status != "unknown":
+            return False
+        maybe.setdefault(path, got.hint or "")
+        return True
 
     def _parent_events(
         self, name: str, used: list[str], after: int, upto: int, include_added: bool, rows: list
@@ -2978,7 +3226,13 @@ class DepTime:
             return [self._imported_module_finding(spec, signal, f, resolved, exact, installed_version) or f]
         if signal.kind in {"object_attribute", "class_attribute"} and signal.owner and signal.name:
             owner_leaf = signal.owner.rsplit(".", 1)[-1]
-            paths = self._rank(self.store.find_by_suffix([name], f"{owner_leaf}.{signal.name}"), signal)
+            named = self.store.find_by_suffix([name], f"{owner_leaf}.{signal.name}")
+            # `'str' object has no attribute 'decode'` is about a string, not about pandas' `Series.str` accessor
+            # (DT-CORE-102): only a class the library itself names like a Python type can be meant.
+            python_type = signal.owner in _PYTHON_TYPES
+            if python_type:
+                named = [(p, path) for p, path in named if self._is_class(p, path.rpartition(".")[0])]
+            paths = self._rank(named, signal)
             if paths:
                 findings = []
                 for path, inherited in self._defining_paths(name, paths):
@@ -2989,7 +3243,10 @@ class DepTime:
                         f = f.model_copy(update={"explanation": f"{inherited} {f.explanation}"})
                     findings.append(f)
                 return findings
-            owners = self._rank(self.store.find_by_suffix([name], owner_leaf), signal)
+            held = self.store.find_by_suffix([name], owner_leaf)
+            if python_type:
+                held = [(p, path) for p, path in held if self._is_class(p, path)]
+            owners = self._rank(held, signal)
             if not owners and _is_private(owner_leaf):
                 # A private class users reach only through an instance (DT-DATA-46): weaviate's `_Collections`.
                 owners = self._rank(self.store.find_internal_classes(name, owner_leaf), signal)
@@ -3470,14 +3727,17 @@ class DepTime:
         paths = dict.fromkeys(p for _, p in pairs)
         return sorted(paths, key=lambda p: (score(p), p not in prefer, len(p)))[:MAX_FINDINGS_PER_PACKAGE]
 
+    def _is_class(self, name: str, path: str) -> bool:
+        assert self.store is not None
+        return any(s["kind"] == "class" for s in self.store.spans(name, path))
+
     def _constructor(self, name: str, path: str) -> str:
         """`path`'s `__init__` when `path` is a class with one: a library's own argument error can name the class
         it was called as (fastmcp 3's "FastMCP() no longer accepts `log_level`", DT-CORE-47), where Python's names
         `FastMCP.__init__()`. Else `path`."""
         assert self.store is not None
         init = f"{path}.__init__"
-        is_class = any(s["kind"] == "class" for s in self.store.spans(name, path))
-        return init if is_class and self.store.spans(name, init) else path
+        return init if self._is_class(name, path) and self.store.spans(name, init) else path
 
     def _takers(
         self, name: str, owner: str, param: str | None, resolved: sqlite3.Row | None
@@ -3736,11 +3996,40 @@ class DepTime:
             "resolved_version": resolved["version"] if resolved else None,
         }
         ordinal = resolved["ordinal"] if resolved else rels[-1]["ordinal"]
-        if not spans:
-            return self._never_existed(name, path, rels, resolved, exact, ordinal, module, base)
 
         def has(o: int) -> sqlite3.Row | None:
             return self.store.span_at(name, path, o) or self.store.internal_span_at(name, path, o)
+
+        unread = seen = None  # why the index may have no row for a name that is there (DT-CORE-102)
+        if has(ordinal) is None:
+            unread = self._unread(name, spec, rels[ordinal], path)
+            if unread is not None and unread.exact:
+                _, rule = spec.unseen_name(path, rels[ordinal]["version"])
+                return Finding(
+                    **base,
+                    issue="present_in_installed_version",
+                    confidence="low",
+                    explanation=f"{name} {rels[ordinal]['version']} has {path} by its source, though the index can't see it:"
+                    f" {rule.why}. So the version is an unlikely cause: check what that needs, then for a different"
+                    " interpreter/venv or a shadowing local module.",
+                )
+            # What only an attribute can be reached through (a base class, a runtime object) says nothing of a module.
+            if not module:
+                seen = self._unseen(name, spec, SymbolQuery(path=path), path, rels[ordinal], 0)
+            if seen is not None and seen.status == "present":
+                return Finding(
+                    **base,
+                    issue="present_in_installed_version",
+                    confidence="low",
+                    explanation=f"{path} should be there in {name} {rels[ordinal]['version']}: {seen.hint}. The error"
+                    " likely has another cause (another version of that distribution, a different interpreter/venv, or a"
+                    " shadowing local module).",
+                )
+            spans = sorted([*spans, *self._unlisted_runs(name, spec, path)], key=lambda s: s["first_ordinal"])
+        if not spans:
+            why = unread.hint if unread else seen.hint if seen else None
+            fix = unread.companion if unread else None
+            return self._never_existed(name, path, rels, resolved, exact, ordinal, module, base, why, fix)
 
         dep_version, dep_message = self._deprecation(name, path)
         if dep_version is None:
@@ -3841,16 +4130,33 @@ class DepTime:
             strong = [r for r in replacements if r.confidence >= EXPLAIN_MIN_CONFIDENCE]
             hint = f" Use {strong[0].target} instead." if strong else ""
             internal = _is_internal(last)
+            if unread is not None and unread.companion is None:
+                return Finding(
+                    **base,
+                    issue="module_removed" if module or last["kind"] == "module" else "symbol_removed",
+                    last_version_with=last_with,
+                    deprecated_in=dep_version,
+                    deprecation_message=dep_message,
+                    replacements=replacements,
+                    confidence="low",
+                    explanation=f"The index lists {path} up to {name} {last_with}. From {first_without},"
+                    f" {unread.hint}, so DepTime can't tell whether, or when, it was removed.",
+                    internal=internal,
+                )
             explanation = f"{path} exists up to {name} {last_with} and is absent from {first_without} onward."
             if internal:
                 explanation = (
                     self._not_public(name, path, spans, last)
                     + explanation
                     + f" Code that imports it, usually another library, needs a release that supports {name}"
-                    f" {first_without}, or pin {name}<={last_with}."
+                    f" {first_without}" + ("." if unread else f", or pin {name}<={last_with}.")
                 )
             # `from pkg import sub` and `pkg.sub` name a submodule as an attribute; the index knows it's a module.
             was_module = module or last["kind"] == "module"
+            confidence = self._confidence(resolved, exact)
+            if unread is not None:  # another distribution has it now: install that, not an older release
+                explanation += f" {unread.companion}"
+                confidence = "low" if confidence == "low" else "medium"
             return Finding(
                 **base,
                 issue="module_removed" if was_module else "symbol_removed",
@@ -3859,8 +4165,8 @@ class DepTime:
                 deprecated_in=dep_version,
                 deprecation_message=dep_message,
                 replacements=replacements,
-                pin_to_restore=f"{name}<={last_with}",
-                confidence=self._confidence(resolved, exact),
+                pin_to_restore=None if unread else f"{name}<={last_with}",
+                confidence=confidence,
                 explanation=explanation + hint,
                 internal=internal,
             )
@@ -3921,9 +4227,28 @@ class DepTime:
         ordinal: int,
         module: bool,
         base: dict,
+        why: str | None = None,
+        companion: str | None = None,
     ) -> Finding:
+        """A path the index has in no release. `why` is the reason that may not settle it (DT-CORE-102), and
+        `companion` what to install when another distribution has it."""
         assert self.store is not None
-        explanation = f"{path} does not exist in any indexed release of {name} ({rels[0]['version']}..{rels[-1]['version']})."
+        span = f"({rels[0]['version']}..{rels[-1]['version']})"
+        explanation = f"{path} does not exist in any indexed release of {name} {span}."
+        # A module that star-imports another distribution's code binds names the index doesn't list (DT-DATA-56).
+        stars = self.store.star_sources(name, ordinal)
+        parts = path.split(".")
+        starred = next(
+            (p for p in (".".join(parts[:k]) for k in range(len(parts) - 1, 0, -1)) if p in stars), None
+        )
+        if starred is not None:
+            why = None  # said below
+        if why is not None:
+            explanation = f"DepTime's index of {name} {span} doesn't have {path}, " + (
+                f"which isn't {name}'s own. {companion}"
+                if companion
+                else f"but can't tell whether it exists: {why}."
+            )
         # A module or class __getattr__ can create names at runtime (numpy served np.float this way), and
         # `import a.b` never consults one.
         owner, _, leaf = path.rpartition(".")
@@ -3937,12 +4262,6 @@ class DepTime:
                 f" {owner} defines `__getattr__` at {self._version(name, ordinal)}, so it can create names"
                 " at runtime, which DepTime's static index can't see."
             )
-        # A module that star-imports another distribution's code binds names the index doesn't list (DT-DATA-56).
-        stars = self.store.star_sources(name, ordinal)
-        parts = path.split(".")
-        starred = next(
-            (p for p in (".".join(parts[:k]) for k in range(len(parts) - 1, 0, -1)) if p in stars), None
-        )
         if starred is not None:
             sources = _and([f"`{m}`" for m in stars[starred]])
             explanation += (
@@ -3963,7 +4282,7 @@ class DepTime:
                 f" {owner} is a class, and DepTime doesn't index the private members of classes or the members of"
                 f" private classes, so it can't tell whether {leaf} existed."
             )
-        else:
+        elif why is None:
             explanation += " It may be misremembered or belong to another package."
         ahead = self._ahead(name, resolved, exact)
         if ahead:
@@ -3975,9 +4294,14 @@ class DepTime:
             **base,
             issue="never_existed",
             confidence="medium"
-            if resolved and not dynamic and not unindexed_member and not ahead and starred is None
+            if resolved
+            and not dynamic
+            and not unindexed_member
+            and not ahead
+            and starred is None
+            and why is None
             else "low",
-            explanation=explanation + _before_index(rels),
+            explanation=explanation + ("" if companion else _before_index(rels)),
         )
 
     def _catch_all_removed(

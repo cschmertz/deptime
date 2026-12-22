@@ -25,7 +25,7 @@ which of a project's code a dependency update breaks. Everything done before 202
   56.4 MB and the `.gz` 86.7 MB. `build-index` runs at 04:17 and 16:17 UTC, replaces the rolling `index` release and
   signs it. A build with no extraction change usually takes under 20 minutes; a `SNAPSHOT_FORMAT` bump means one cold
   build of 3 to 4.5 hours (format 31's: 3 h; format 32's: 4 h 25 min, transformers' job 3 h 33 min of it).
-- **Checks that run without anyone:** `ci` on every push (846 offline tests), and `bench` on every code change and
+- **Checks that run without anyone:** `ci` on every push (867 offline tests), and `bench` on every code change and
   every published index. `bench` fails on a benchmark drop of more than 2 points, on any single holdout or traceback
   answer that was right in the baseline and is wrong now (DT-QA-31), and on the published index itself
   (`tests/test_golden.py`, DT-QA-03): older than 48 h, a package's newest release on PyPI for more than 24 h without
@@ -116,8 +116,8 @@ In order. The first line of each phase is what it delivers.
   project's code only, and the report says what it left out.
 - [x] **DT-CORE-101** (2026-12-21): a changed range or a pin file DepTime can't read is named, not passed over, and more
   pin files are read (`requirements.in`, a `pyproject.toml` in a folder, a folder with a non-ASCII name).
-- [ ] **DT-CORE-102**: names the index can't see read `unknown`, not `missing`, in every tool: `openai.chat`,
-  `instructor.from_anthropic` (DT-DATA-51), `pydantic.JsonValue`, `aiohttp.test_utils` · `P1` `M`
+- [x] **DT-CORE-102** (2026-12-22): names the index can't see read `unknown`, not `missing`, in every tool, from a list
+  in coverage.toml: `instructor.from_anthropic`, `pydantic.JsonValue`, langgraph's companion packages.
 - [x] **DT-CORE-103** (2026-12-21): the command line refreshes its index once a day, as the MCP server does.
 
 **Keywords that go into a catch-all, found by #89 (2026-12-12)**
@@ -476,10 +476,10 @@ Known gaps, most with a case kept as `known_gap` in the benchmark. None is sched
 
 | ID | Gap | Fix is in |
 |---|---|---|
-| DT-DATA-51 | Names computed at import time read `missing`: instructor's provider factories, chromadb's `globals()` writes | extraction |
+| DT-DATA-51 | Names computed at import time read `missing` unless coverage.toml lists them (DT-CORE-102); reading them from the source would need no list | extraction |
 | DT-DATA-75 | Names in compiled extension modules read `missing` (scikit-learn's `tree._tree`) | extraction |
 | DT-DATA-77 | A keyword only a decorator takes reads `never_existed` (huggingface_hub's `use_auth_token`) | extraction |
-| DT-DATA-73 | matplotlib 3.10's `cm.ScalarMappable` reads private, so its members read missing | extraction |
+| DT-DATA-73 | matplotlib 3.10's `cm.ScalarMappable` reads private, so its members read `unknown` (missing before DT-CORE-102) | extraction |
 | DT-DATA-71 | Names a module only imports read public through a membership-test shim (instructor's `hooks`) | extraction |
 | DT-DATA-72 | A name only a stub binds reads present where the runtime raises (numpy 2.0's `cast`) | extraction |
 | DT-DATA-105 | A class that takes over another's public path reports its own new members as added there (numpy 2.2's `finfo.max`, there since 1.x) | diff |

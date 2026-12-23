@@ -61,12 +61,19 @@ are data: they can grow in any release.)
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-22
+
+Names a library makes while it runs are found or read "can't tell", in every library. The upgrade check tells apart names
+in different functions and reads type hints, so its report can list breaks it missed before. A notice gains one field
+(`same_before`); nothing is renamed or removed. Update if you run `check-upgrade` or `deptime serve` on input you didn't
+write.
+
 ### Fixed
 - **Names a library makes while it runs aren't called gone** (DT-DATA-108). The index now records where a release binds
   names its source doesn't spell out, so `matplotlib.cm.viridis` at 3.8 or a protobuf message in `qdrant_client.grpc`
-  at 1.16.0 reads "can't tell" instead of missing, in any library, not only those listed by hand. It needs the next index
-  build.
-- **More names are found** (DT-DATA-109, with the next index build): attributes set by unpacking in `__init__`
+  at 1.16.0 reads "can't tell" instead of missing, in any library, not only those listed by hand. It needs the index of
+  2026-12-22, which DepTime downloads by itself.
+- **More names are found** (DT-DATA-109, with that index): attributes set by unpacking in `__init__`
   (huggingface_hub's `RepoUrl.repo_name`), `pydantic.JsonValue`, `dspy.cache`, `openai.chat` and the module-level
   client's other names, `aiohttp.test_utils`, `PointStruct` in `qdrant_client.grpc` from 1.16.1, methods a class gets from
   its metaclass (django's `Model.add_to_class`), and Pillow 9's `ImageFont.LAYOUT_BASIC` with its replacement
@@ -100,7 +107,7 @@ are data: they can grow in any release.)
 
 ### Security
 - A file in a covered package whose name isn't a module name, such as a sentence written for a model to read, no longer
-  becomes a path in answers (DT-DATA-113, with the next index build).
+  becomes a path in answers (DT-DATA-113, with the index of 2026-12-22).
 - `check-upgrade --output` replaces only an empty file or an earlier report, and exits 2 otherwise (DT-OSS-29). It
   replaced any file it was given, also through a link in the project named like the report. `/dev/stdout` still works.
 - A Python file, `deptime.toml`, lockfile or index manifest nested thousands of levels deep is reported as not read. It
@@ -1149,7 +1156,8 @@ A documentation release: the code is 0.1.13's, and every answer is the same.
 - The prebuilt index of 52 packages, downloaded on first run and refreshed daily; `deptime index pull|status|pack`;
   offline mode (`DEPTIME_OFFLINE=1`).
 
-[Unreleased]: https://github.com/cschmertz/deptime/compare/v1.5.1...HEAD
+[Unreleased]: https://github.com/cschmertz/deptime/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/cschmertz/deptime/compare/v1.5.1...v1.6.0
 [1.5.1]: https://github.com/cschmertz/deptime/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/cschmertz/deptime/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/cschmertz/deptime/compare/v1.3.2...v1.4.0

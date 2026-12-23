@@ -16,16 +16,16 @@ which of a project's code a dependency update breaks. Everything done before 202
 
 ---
 
-## Current state: stable, v1.5.1
+## Current state: stable, v1.6.0
 
-- **Released:** 1.5.1 (2026-12-22) is on PyPI, the MCP Registry and GitHub: the six tools, the upgrade check (a
+- **Released:** 1.6.0 (2026-12-22) is on PyPI, the MCP Registry and GitHub: the six tools, the upgrade check (a
   command, a GitHub Action, an MCP tool and a Claude Code plugin command), and the 1.x promise in CHANGELOG.md's
   versioning section: the contract only grows.
-- **Index:** 60 packages and 7,368 releases on 2026-12-19 (`SNAPSHOT_FORMAT` 32, schema 2); `index.sqlite.xz` is
-  56.4 MB and the `.gz` 86.7 MB. `build-index` runs at 04:17 and 16:17 UTC, replaces the rolling `index` release and
+- **Index:** 60 packages and 7,382 releases on 2026-12-22 (`SNAPSHOT_FORMAT` 33, schema 2); `index.sqlite.xz` is
+  56.5 MB and the `.gz` 87.1 MB. `build-index` runs at 04:17 and 16:17 UTC, replaces the rolling `index` release and
   signs it. A build with no extraction change usually takes under 20 minutes; a `SNAPSHOT_FORMAT` bump means one cold
-  build of 3 to 4.5 hours (format 31's: 3 h; format 32's: 4 h 25 min, transformers' job 3 h 33 min of it).
-- **Checks that run without anyone:** `ci` on every push (890 offline tests), and `bench` on every code change and
+  build of 3 to 4.5 hours (format 32's: 4 h 25 min; format 33's: 4 h 18 min).
+- **Checks that run without anyone:** `ci` on every push (1,055 offline tests), and `bench` on every code change and
   every published index. `bench` fails on a benchmark drop of more than 2 points, on any single holdout or traceback
   answer that was right in the baseline and is wrong now (DT-QA-31), and on the published index itself
   (`tests/test_golden.py`, DT-QA-03): older than 48 h, a package's newest release on PyPI for more than 24 h without
@@ -128,7 +128,7 @@ In order. The first line of each phase is what it delivers.
 **Index format 33: names a library makes while it runs (2026-12-22)**
 - [x] **DT-DATA-108**: the index records where a release binds names its source doesn't spell out (protobuf modules,
   matplotlib's `cm`, instructor's optional clients), so a name missing there reads `unknown` with no list by hand.
-  Closes DT-DATA-51. coverage.toml's `[[package.unseen]]` entries it replaces go once the new index is live.
+  Closes DT-DATA-51.
 - [x] **DT-DATA-109**: more of the source is read: attributes set by unpacking in `__init__`, names assigned again for
   runtime under `else:` of `if TYPE_CHECKING:`, `from x import y as y` beside `__all__` (`openai.chat`), a test helper
   module a package ships (`aiohttp.test_utils`), a metaclass's methods.
@@ -139,8 +139,8 @@ In order. The first line of each phase is what it delivers.
   quote left its page (checked weekly; six Starlette hints fixed). An event is stored once.
 - [x] **DT-DATA-113**: a file whose name can't be a module's (`{{folder_name}}.py`, a sentence) is left out, so no
   answer shows one as a path.
-- [ ] **DT-DATA-114** (one release after the format-33 index is out): remove the `[[package.unseen]]` entries without `install`.
-  On that index each listed name has the same status without them, and a made-up `qdrant_client.grpc` name reads
+- [ ] **DT-DATA-114** (one release after the format-33 index is out): remove the `[[package.unseen]]` entries without
+  `install`. On that index each listed name has the same status without them, and a made-up `qdrant_client.grpc` name reads
   `missing` again from 1.16.1; but a client can keep its old index for a day after it upgrades.
 
 **Advice that holds at the release asked about (2026-12-22)**

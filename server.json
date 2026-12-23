@@ -14,13 +14,13 @@
       "sizes": ["any"]
     }
   ],
-  "version": "1.5.1",
+  "version": "1.6.0",
   "packages": [
     {
       "registryType": "pypi",
       "registryBaseUrl": "https://pypi.org",
       "identifier": "deptime",
-      "version": "1.5.1",
+      "version": "1.6.0",
       "runtimeHint": "uvx",
       "transport": {
         "type": "stdio"

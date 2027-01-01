@@ -61,6 +61,11 @@ are data: they can grow in any release.)
 
 ## [Unreleased]
 
+### Fixed
+- `deptime ingest` (for maintainers and self-builders) with griffe 2.5.0, which a fresh install gets since 2026-12-21:
+  a folder link that leads back to a folder above it could hang the build and use up the memory, and files were read in
+  the disk's order. The published index is built with griffe 2.4.1 and wasn't affected (DT-DATA-115).
+
 ## [1.6.0] - 2026-12-22
 
 Names a library makes while it runs are found or read "can't tell", in every library. The upgrade check tells apart names

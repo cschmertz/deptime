@@ -4824,8 +4824,8 @@ class _FolderLinks:
         return above | {real}
 
 
-def _sorted_py_modules(self: griffe_finder.ModuleFinder, path: Path):
-    """griffe's `ModuleFinder._filter_py_modules`, walking folders and files in sorted order (DT-DATA-30): unsorted,
+def _sorted_py_modules(path: Path):
+    """griffe's `_filter_py_modules`, walking folders and files in sorted order (DT-DATA-30): unsorted,
     modules loaded in the file system's order, APFS's on macOS and ext4's on CI, and a few numpy re-exports resolved
     to different definitions. Folder links are followed as `_FolderLinks` allows."""
     links = _FolderLinks()
@@ -4839,11 +4839,14 @@ def _sorted_py_modules(self: griffe_finder.ModuleFinder, path: Path):
                 kept.append(d)
         dirs[:] = kept
         for relfile in sorted(files):
-            if Path(relfile).suffix in self.extensions_set:
+            if Path(relfile).suffix in griffe_finder.ModuleFinder.extensions_set:
                 yield Path(root, relfile)
 
 
-griffe_finder.ModuleFinder._filter_py_modules = _sorted_py_modules  # type: ignore[method-assign]
+if hasattr(griffe_finder, "_filter_py_modules"):  # griffe 2.5 made the method a function of the module
+    griffe_finder._filter_py_modules = _sorted_py_modules
+else:
+    griffe_finder.ModuleFinder._filter_py_modules = staticmethod(_sorted_py_modules)  # type: ignore[method-assign]
 
 _merge_class_stubs = griffe_merger._merge_class_stubs
 

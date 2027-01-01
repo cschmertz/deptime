@@ -143,6 +143,11 @@ In order. The first line of each phase is what it delivers.
   `install`. On that index each listed name has the same status without them, and a made-up `qdrant_client.grpc` name reads
   `missing` again from 1.16.1; but a client can keep its old index for a day after it upgrades.
 
+**griffe 2.5 (2026-12-31)**
+- [x] **DT-DATA-115**: the sorted, loop-safe file walk works on griffe 2.5 too, which moved the function it replaces.
+- [ ] **DT-DATA-116**: take griffe 2.5.0 (#109) together with a new snapshot format, never alone: it reads inherited
+  dataclass arguments and names under `if t.TYPE_CHECKING:` differently, so old and new snapshots would show false changes.
+
 **Advice that holds at the release asked about (2026-12-22)**
 - [x] **DT-CORE-105**: a replacement the release no longer has either isn't offered as one: a live one comes first, even
   a less sure one, and the answer, the report and the rename maps say when there is none.
